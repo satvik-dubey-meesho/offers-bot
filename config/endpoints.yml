@@ -220,7 +220,7 @@ services:
           deployable: {type: str, default: "offer-platform"}
           minutes: {type: int, default: "15"}
           level: {type: str, default: "ERROR"}
-          top: {type: int, default: "3"}
+          top: {type: int, default: "5"}
           query: {type: str, default: ""}
       kibana_logs:
         description: >-

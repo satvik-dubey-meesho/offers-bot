@@ -298,13 +298,13 @@ async def _enrich(S: _Sessions, svc: str, repo: str, level: str, win, ywin, p: d
 
 
 async def kibana_errors(client, deployable: str = "offer-platform", minutes: int = 15, level: str = "ERROR",
-                        top: int = 3, query: str = "") -> dict:
+                        top: int = 5, query: str = "") -> dict:
     """What is erroring in a deployable's logs right now, and what each error IS."""
     d, k = _cfg()
     svc, dv = _service_for(d, deployable)
     repo = dv.get("repo") or ""
     level = (level or "ERROR").upper()
-    minutes = int(minutes or 15); top = max(1, min(int(top or 3), 6))
+    minutes = int(minutes or 15); top = max(1, min(int(top or 5), 6))
     win = _window(minutes); ywin = _window(minutes, shift_hours=24)
     start, end, win_txt = win
     to = datetime.now(_ot().IST).timestamp(); frm = to - minutes * 60
