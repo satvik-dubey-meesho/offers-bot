@@ -494,7 +494,7 @@ CARD_EXAMPLE = (
     "• ✓ clean: 0 k8s warnings, no restarts, DLTs 0 / "
     "*Why:* traffic at baseline, no errors; pod gap is HPA scaling [inferred, High] / *Do:* nothing / "
     "*Evidence:* <url|RPS> · <url|p99>. "
-    "Line 1 is always the bold verdict (never prose such as 'This matches case D1' — the case match belongs in Why). "
+    "Line 1 is always the bold verdict (never prose such as 'This matches case D1' — the case match belongs in Why). The card never contradicts the Details part: a NEW or rising error that reaches callers is a card bullet (🟠) and shapes Do, even when RPS and p99 look fine. "
     "Do: the hand-off first (verb + group mention), then at most one more clause. "
     "Bullets are ONE fact each, under 110 characters; Why and Do are one sentence; anything more goes after a line "
     "---DETAILS--- (the bot posts it as a second reply). Over-long bullets are cut by the bot at the first clause, so "

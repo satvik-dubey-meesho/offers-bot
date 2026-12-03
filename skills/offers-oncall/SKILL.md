@@ -123,6 +123,11 @@ context-deadline on the user-supplier map lookup, falls back to DB, steady vs ye
 - **Follow one request** — `kibana_logs(deployable, query='trace_id: "<id>"')` when the question is about one failing
   call; `kibana_logs(query='"<phrase>"', level="WARN")` to read what a WARN says. Both return the Kibana link for
   exactly that search.
+- **The card never contradicts Details.** Write the error bullets first, then the card from them: an entry with
+  `trend: new` or `up` that reaches callers (gRPC non-OK / HTTP 5xx / a panic) is a card bullet with 🟠 (`• 🟠 NEW:
+  slot-remap failure 5% of ERROR lines, up 2500× vs yesterday → gRPC Internal on FetchUserOffersV3 [observed]`) and
+  the *Do:* names it (`*Do:* check the event remap config for the failing pid/sid pairs — <!subteam^S07RQRFRW02>`);
+  the verdict may stay UP (traffic decides) but *Why:* never says "all background" while Details flags something.
 - **Verdict on errors** — actionable only when: `new` or `up` AND it correlates with 5xx / latency / lag on the same
   window, OR a panic / nil / code-bug failure, OR an unhandled failure (no fallback) on a user path. Everything else is
   background: name it, size it, move on. `kibana_errors` hits prd only — for a staging question say so on the verdict line.
@@ -317,6 +322,8 @@ Rules:
   Exactly one group per answer. "Route to pricing" means the pricing group mention, not a list of names. A by-design
   answer or a pure information question tags nobody and says `*Do:* nothing`. Human-only steps (kubectl, Argo, Vault,
   re-upload) are the action, never a list. Full table with the reasoning: `references/oncall-handles.md`.
+- **Consistency.** The card is a summary of Details, never a different story: anything ⚠️ / NEW / up in Details is in
+  the card (a bullet and the *Do:*); nothing in the card is contradicted below it.
 - **Evidence.** ≤ 3 links, inline, `<url|label>` from tool results only — real dashboards from `dashboard_links`
   (Grafana `/d/…`), a Superset dashboard for a business number, a Slack permalink for an alert or thread. Not Explore
   URLs when a dashboard exists.
