@@ -14,6 +14,7 @@ through the **Bifrost** LLM gateway and grounding from read-only MCPs (UCL, Khoj
 | `skills/offers-oncall/references/known-cases.md` | real #offers-product-tech cases (Jun–Oct 2026) distilled by question shape: rule, proof, action, owner — the bot matches a question to a case before investigating |
 | `docs/channel-cases/*.md` | the raw per-thread extracts behind known-cases (with permalinks); not shipped to the bot. Refresh: re-run the mining prompt in `docs/channel-cases/README.md` for a new date range, distill, append |
 | `eval/run_eval.py` + `eval/questions.json` | offline question set + runner (`must` / `must_not` regex checks); answers land in `eval/out/<ts>/` — run after every skill change |
+| `eval/test_shaper.py` | offline card-shaper checks (verdict line, bullet cap, Do routing, no stub fragments); no model calls — run after any change to `_clip` / `_shape_card` |
 | `slack-app-manifest.yaml` | scopes + events for app `A09L32JR7J5` (paste before IT installs) |
 | `.env.example` | every variable; becomes `/etc/offers-bot/env` on a VM |
 | `deploy/vm/` | VM install (`install.sh`), ship-from-laptop (`deploy.sh`), secrets (`push-secrets.sh`), systemd unit |

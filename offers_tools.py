@@ -419,7 +419,7 @@ async def pom_snapshot(client: DeclaredClient, product_id: str, supplier_id: str
             txt = json.dumps(r, default=str)
             mslots = sorted({f"{a}#{b}" for a, b in slot_rx.findall(txt)})
             events[e] = {"modified_time_slots": [slot_desc(*s.split("#")) for s in mslots], "modified_time_slots_epoch": mslots,
-                         "snippet": txt[:1500]}
+                         "snippet": json.dumps(annotate_times(r), default=str)[:1800]}   # IST next to every epoch
     ndp, zk = await asyncio.gather(client.call("upcoming_ndp_offers", product_id=pid, supplier_id=sid), client.call("zk_config"), return_exceptions=True)
     cache_slots, db_slots = set(per_tier["cache"]["timeslots_epoch"]), set(per_tier["db"]["timeslots_epoch"])
     ev_slots = {s for e in events.values() for s in e.get("modified_time_slots_epoch", [])}
@@ -437,10 +437,24 @@ async def pom_snapshot(client: DeclaredClient, product_id: str, supplier_id: str
                                       "cache and DB timeslots differ and the cache slots are NOT the event's modified slots → check zk event.modifiedOfferReadSlots / program modified_time_slots before calling it stale")
     statuses = {o: {t: (d.get(t) or {}).get("status") for t in ("service", "db")} for o, d in det.items()}
     comparison["status_by_offer"] = statuses
+    now_s = time.time()
+    all_slots = sorted(cache_slots | db_slots | set(per_tier.get("service", {}).get("timeslots_epoch") or []))
+    covering = [s for s in all_slots if int(s.split("#")[0]) / 1000 <= now_s < int(s.split("#")[1]) / 1000]
+    comparison["slots_covering_now"] = [slot_desc(*s.split("#"), now=now_s) for s in covering]
     if ids_order and not comparison["currently_valid_offer_ids"]:
         disabled = [o for o, s in statuses.items() if str(s.get("service") or s.get("db") or "").upper() == "DISABLED"]
-        comparison["why_nothing_valid_now"] = ("all mapped offers are DISABLED" if disabled and len(disabled) == len(ids_order)
-                                               else "mapped offers exist but none has a slot covering now, or they are filtered (disabled event/optin/program, zero inventory, FGO/combo construct path)")
+        if disabled and len(disabled) == len(ids_order):
+            why = "all mapped offers are DISABLED"
+        elif covering:
+            why = ("a slot COVERS NOW but currentvalid is empty → the offer is FILTERED before serving (disabled event/optin/"
+                   "program, zero inventory, audience gate, or a FGO/combo/NDP construct that is served outside POM currentvalid)"
+                   " — verdict FILTERED (name the filter), never 'no slot covers now'")
+        else:
+            nxt = [s for s in all_slots if int(s.split("#")[0]) / 1000 > now_s]
+            past = [s for s in all_slots if int(s.split("#")[1]) / 1000 <= now_s]
+            why = ("no slot covers now: " + ("next starts " + _ist(nxt[0].split("#")[0]) if nxt else "no upcoming slot")
+                   + (", last ended " + _ist(past[-1].split("#")[1]) if past else "") + " → verdict UPCOMING or ENDED")
+        comparison["why_nothing_valid_now"] = why
     for x in tiers:
         per_tier[x].pop("timeslots_epoch", None)
     for e in events.values():

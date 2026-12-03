@@ -255,7 +255,9 @@ async def answer(question: str, thread_context: str = "", progress=None) -> str:
     n_tools = 0
     last_text = ""          # most recent assistant narration, kept for the timeout message
     started = time.time()
-    # The model has no clock: without this it guesses "now" and queries the wrong window
+    # The model has no clock: without this it guesses "now" and queries the wrong window; nor does it know which
+    # environment the debug tools are wired to, so a question that names another env would be answered silently from
+    # the wrong one.
     # (first runs used 17:55 IST for a 23:40 IST question). Khoj injects the same line.
     now_utc = datetime.now(timezone.utc)
     now_ist = now_utc.astimezone(timezone(timedelta(hours=5, minutes=30)))
@@ -263,9 +265,9 @@ async def answer(question: str, thread_context: str = "", progress=None) -> str:
              f"(= {now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')} UTC). Tool time ranges take ISO UTC; "
              f"'last 15 min' = {(now_utc - timedelta(minutes=15)).strftime('%Y-%m-%dT%H:%M:%SZ')} to "
              f"{now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}.")
-    prompt = f"{clock}\n\n{question}"
+    prompt = f"{clock}\n{_env_line()}\n\n{question}"
     if thread_context:
-        prompt = f"{clock}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
+        prompt = f"{clock}\n{_env_line()}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
     async def _run() -> None:
         nonlocal last_err, n_tools, last_text
         async with ClaudeSDKClient(options=build_options()) as client:
@@ -328,7 +330,7 @@ CARD_MAX_CHARS = int(os.environ.get("OFFERS_BOT_CARD_MAX_CHARS", "1000"))
 CARD_MAX_LINES = int(os.environ.get("OFFERS_BOT_CARD_MAX_LINES", "11"))
 CARD_MAX_BULLETS = int(os.environ.get("OFFERS_BOT_CARD_MAX_BULLETS", "4"))
 BULLET_MAX = int(os.environ.get("OFFERS_BOT_BULLET_MAX_CHARS", "125"))
-TAIL_MAX = int(os.environ.get("OFFERS_BOT_TAIL_MAX_CHARS", "175"))      # *Why:* / *Do:* / verdict lines
+TAIL_MAX = int(os.environ.get("OFFERS_BOT_TAIL_MAX_CHARS", "200"))      # *Why:* / *Do:* / verdict lines
 _TAG_RX = re.compile(r"\s*\[(observed|inferred[^\]]*)\]\s*$", re.I)
 _LINK_RX = re.compile(r"<[^<>|]+\|[^<>]+>|`[^`\n]*`")
 
@@ -350,7 +352,9 @@ def _clip(line: str, limit: int) -> tuple[str, str]:
             i = body.rfind(sep, 0, i)
         if i > 40:
             cut = i; break
-    if cut < 0:
+    if cut < 0 or len(body) - cut < 30:                 # a stub under 30 chars stays on the line (no "stack" orphans)
+        return line, ""
+    if len(body) - cut < 60 and len(line) <= limit * 1.3:  # a short tail on a slightly long line is not worth a fragment
         return line, ""
     kept = body[:cut].rstrip(" ,;—–·")
     while kept.count("(") > kept.count(")"):         # never end inside a parenthesis
@@ -366,6 +370,16 @@ def _clip(line: str, limit: int) -> tuple[str, str]:
 
 _MENTION_RX = re.compile(r"<!subteam\^[A-Z0-9]+>|<@[A-Z0-9]+>")
 _VERDICT_RX = re.compile(r"^(\*|[🟢🟠🔴])")
+_TAIL_START = ("*why", "*do", "*evidence")
+
+
+def _is_heading(s: str) -> bool:
+    """`*Checks:*`, `*Timeline*` — a bold label with no number and no dash; verdicts carry an id or a dash."""
+    if not s.startswith("*") or s.lower().startswith(_TAIL_START):
+        return False
+    if s.endswith(":*"):
+        return len(s) < 80
+    return s.endswith("*") and len(s) < 40 and " — " not in s and not re.search(r"\d", s)
 
 
 def _shape_card(card: str) -> tuple[str, str]:
@@ -373,15 +387,25 @@ def _shape_card(card: str) -> tuple[str, str]:
     The verdict is the first bold or status-emoji line; any prose before it is preamble and goes to Details."""
     keep, moved, nbul = [], [], 0
     lines = [l.strip() for l in card.splitlines() if l.strip()]
-    first_verdict = next((i for i, s in enumerate(lines) if _VERDICT_RX.match(s) and not s.lower().startswith(("*why", "*do", "*evidence"))), None)
+    first_verdict = next((i for i, s in enumerate(lines)
+                          if _VERDICT_RX.match(s) and not s.lower().startswith(_TAIL_START) and not _is_heading(s)), None)
     if first_verdict:
-        moved.extend(lines[:first_verdict]); lines = lines[first_verdict:]
+        pre = lines[:first_verdict]
+        moved.extend(l for l in pre if not l.startswith(("•", "-", "–")))        # prose preamble → Details
+        lines = [lines[first_verdict]] + [l for l in pre if l.startswith(("•", "-", "–"))] + lines[first_verdict + 1:]
+    in_section = False                                         # inside a demoted *Heading:* block
     for s in lines:
         low = s.lower()
-        is_tail = low.startswith(("*why", "*do", "*evidence"))
+        is_tail = low.startswith(_TAIL_START)
         is_clean = low.startswith(("✓ clean", "• ✓ clean", "- ✓ clean"))
-        is_heading = s.startswith("*") and s.rstrip().endswith((":*", "*")) and not is_tail and len(s) < 80 and not s.startswith("*pid") and not s.startswith("*SID")
+        is_heading = _is_heading(s)
         is_bullet = s.startswith(("•", "-", "–")) and not is_tail and not is_clean and not is_heading
+        if is_tail:
+            in_section = False
+        elif is_heading:
+            in_section = True
+        elif in_section and is_bullet:
+            moved.append(s); continue                          # a "How to check" list belongs with its heading
         if not keep and not is_bullet:                       # verdict line
             k, r = _clip(s, TAIL_MAX)
             keep.append(k); (moved.append("• " + r) if r else None); continue
@@ -389,8 +413,13 @@ def _shape_card(card: str) -> tuple[str, str]:
             if low.startswith("*evidence"):
                 keep.append(s); continue
             k, r = _clip(s, TAIL_MAX)
-            if r and _MENTION_RX.search(r) and not _MENTION_RX.search(k):   # a clipped Do keeps its page
-                k = f"{k} — {_MENTION_RX.search(r).group(0)}"
+            if r and _MENTION_RX.search(r) and not _MENTION_RX.search(k):   # a clipped Do keeps the routing clause
+                label = s.split(" ", 1)[0]                                     # "*Do:*"
+                routed = f"{label} {r[0].upper() + r[1:]}"
+                if len(routed) <= TAIL_MAX:
+                    k, r = routed, k[len(label):].strip()
+                else:
+                    k = f"{k} — {_MENTION_RX.search(r).group(0)}"
             keep.append(k); (moved.append(r) if r else None); continue
         if is_clean:
             k, r = _clip(s, BULLET_MAX)
@@ -412,6 +441,8 @@ CARD_EXAMPLE = (
     "• ✓ clean: 0 k8s warnings, no restarts, DLTs 0 / "
     "*Why:* traffic at baseline, no errors; pod gap is HPA scaling [inferred, High] / *Do:* nothing / "
     "*Evidence:* <url|RPS> · <url|p99>. "
+    "Line 1 is always the bold verdict (never prose such as 'This matches case D1' — the case match belongs in Why). "
+    "Do: the hand-off first (verb + group mention), then at most one more clause. "
     "Bullets are ONE fact each, under 110 characters; Why and Do are one sentence; anything more goes after a line "
     "---DETAILS--- (the bot posts it as a second reply). Over-long bullets are cut by the bot at the first clause, so "
     "put the number first."
@@ -452,6 +483,20 @@ def _split_details(text: str) -> tuple[str, str]:
         if extra:
             details = (extra + ("\n\n" + details if details else "")).strip()
     return card, details
+
+
+def _env_line() -> str:
+    """'Debug tools hit: prd (offers http://…, optin http://…)' — derived from the declared base URLs."""
+    bases = {}
+    try:
+        for name, cfg in (offers_tools.load_endpoints().get("services") or {}).items():
+            bases[name] = os.environ.get(cfg.get("base_url_env", ""), cfg.get("default_base_url", "")).rstrip("/")
+    except Exception as e:                                   # never block an answer on this line
+        return f"Debug tools environment: unknown ({e.__class__.__name__})"
+    envs = {("stg" if ".stg." in b else "prd" if ".prd." in b else "other") for b in bases.values()}
+    where = ", ".join(f"{n} {b}" for n, b in bases.items())
+    return (f"Debug tools hit: {'/'.join(sorted(envs))} ({where}). If the question names a different environment, "
+            f"say so on the verdict line and answer from the environment the tools hit.")
 
 
 _PREAMBLE = re.compile(r"^(now i have|here (is|are)|here's|i now have|based on (all )?(the|my) (above|findings|investigation))[^\n]*\n+", re.I)

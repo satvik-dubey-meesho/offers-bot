@@ -24,10 +24,11 @@ async def run_one(q, out_dir, sem):
         ans = await main.answer(q["question"])
         dt = time.time() - t0
     path = os.path.join(out_dir, f"{q['id']}.md")
-    with open(path, "w") as f:
-        f.write(f"# {q['id']} — {q['question']}\n\n_expect:_ {q.get('expect','')}\n\n_elapsed:_ {dt:.0f}s\n\n---\n\n{ans}\n")
-    flags = []
     card, details = main._split_details(ans)
+    with open(path, "w") as f:                                  # what Slack would show, then the raw model text
+        f.write(f"# {q['id']} — {q['question']}\n\n_expect:_ {q.get('expect','')}\n\n_elapsed:_ {dt:.0f}s\n\n"
+                f"## Slack card\n\n{card}\n\n## Details reply\n\n{details or '(none)'}\n\n## Raw model text\n\n{ans}\n")
+    flags = []
     card_lines = [l for l in card.splitlines() if l.strip()]
     visible = re.sub(r"<[^<>|]+\|([^<>]+)>", r"\1", card)          # Slack shows the label, not the URL
     if len(visible) > q.get("max_card_chars", 1000):

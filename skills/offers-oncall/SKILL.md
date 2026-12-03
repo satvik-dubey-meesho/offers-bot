@@ -227,7 +227,10 @@ Slack-native, readable on a phone, nothing the reader has to decode. Shape:
 <only if asked or needed: per-offer timeline, per-topic lag, the checks run, the case date>
 ```
 Rules:
-- **Verdict line.** Always line 1, always bold subject + verdict — never a prose sentence. Health/incident: `🟢 *offer-platform UP* — 77k rps · 0.00% 5xx · p99 20 ms` or `🔴 *… DOWN* — …`.
+- **Verdict line.** Always line 1, always bold subject + verdict — never a prose sentence ("This is an exact match
+  to case D1…" is a *Why*, not a verdict). The prompt header says which environment the debug tools hit (prd or stg);
+  when the asker names the other one, the verdict line ends with `(checked prd — staging not wired here)` and nothing
+  pretends to be the asked-for environment. Health/incident: `🟢 *offer-platform UP* — 77k rps · 0.00% 5xx · p99 20 ms` or `🔴 *… DOWN* — …`.
   🟠 DEGRADED only when a number crosses a line (5xx ≥ 1%, p99 ≥ 2× baseline, healthy pods < 50%, lag growing for
   > 15 min) and the number is on the line. Never 🟡/🟠 for "unsure" or for offer questions. Offer/timetable/product
   questions: no circle — `*pid 498232777 / sid 2883268 — LIVE* — 2026-10-23 00:00 IST → 2026-11-02 23:59 IST (ends in
@@ -254,6 +257,8 @@ Rules:
   · catalog invalid on the taxonomy side → `<!subteam^S0BHCETC96H>` (@cnt-taxonomy)
   · Kafka broker-side (all topics lagging, leader churn) → "post in #platform-mq" (no group); supplier-panel UI →
     Rajendra Choudhary by name (no group)
+  The hand-off comes first (`*Do:* route to pricing — <!subteam^S036VSFCMMM>; share supplier_id to confirm the offer`),
+  never after a request to the reporter.
   Exactly one group per answer. "Route to pricing" means the pricing group mention, not a list of names. A by-design
   answer or a pure information question tags nobody and says `*Do:* nothing`. Human-only steps (kubectl, Argo, Vault,
   re-upload) are the action, never a list. Full table with the reasoning: `references/oncall-handles.md`.
