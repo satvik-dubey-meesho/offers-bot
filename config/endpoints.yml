@@ -165,6 +165,44 @@ services:
         path: /debug/code/zk
         post: zk_grep
 
+  sources:
+    # No base URL: these tools build links to the team's real dashboards (config/dashboards.yml) and read Slack with
+    # the bot's own token. Declared here so both MCP adapters expose them (mcp__sources__*).
+    source: config/dashboards.yml
+    tools:
+      dashboard_links:
+        description: >-
+          Evidence links to the team's REAL Grafana dashboards (Offer Platform Golang, Envoy gRPC/HTTP, Go gRPC/HTTP
+          Services, MQ Consumers, Scylla, mCache, Dragonfly, Java, Sale dashboard) with the time window and the
+          deployable's variables filled in. Use these for *Evidence:* — never an Explore URL when a dashboard covers
+          the metric. keys = comma list of dashboard keys from dashboard_catalog (empty = the default set for the
+          deployable); window = minutes back, or from_ist / to_ist "YYYY-MM-DD HH:MM" (IST). Returns Slack-ready
+          <url|label> links.
+        composite: dashboard_links
+        params:
+          keys: {type: str, default: ""}
+          deployable: {type: str, default: "offer-platform"}
+          minutes: {type: int, default: "30"}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
+      dashboard_catalog:
+        description: >-
+          Every source the bot can cite — Grafana dashboards (key + what each shows), Superset dashboards (links,
+          what they answer), Metabase, and the Slack channels with how to read each. Call once when unsure which
+          dashboard or channel fits a question.
+        composite: dashboard_catalog
+        params: {}
+      slack_recent:
+        description: >-
+          Last N hours of a Slack channel (#offers-infra-alerts, #platform-mq, #offers-product-tech, #offers-info-alerts
+          …): alerts firing, deploys announced, someone already on it. IST time, author, text and a permalink per
+          message. Use on every health / incident / "is anything going on" question. When the bot is not in the
+          channel the result says so and names the UCL alternative (mcp__ucl__slack_get_channel_history).
+        composite: slack_recent
+        params:
+          channel: {type: str, required: true}
+          hours: {type: int, default: "6"}
+          limit: {type: int, default: "30"}
   optin:
     base_url_env: OPTIN_DEBUG_BASE_URL
     default_base_url: http://supplier-optin-panel.prd.meesho.int

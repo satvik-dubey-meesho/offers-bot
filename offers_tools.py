@@ -467,7 +467,128 @@ async def pom_snapshot(client: DeclaredClient, product_id: str, supplier_id: str
     return out
 
 
-COMPOSITES = {"pom_snapshot": pom_snapshot}
+# =================================================================== sources: real dashboards + Slack
+DASHBOARDS_YML = os.environ.get("OFFERS_BOT_DASHBOARDS_YML", os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "dashboards.yml"))
+
+
+def load_dashboards() -> dict:
+    import yaml
+    with open(DASHBOARDS_YML) as f:
+        return yaml.safe_load(f)
+
+
+def _deployable_vars(d: dict, name: str) -> dict:
+    g = d["grafana"]
+    v = dict((g.get("deployables") or {}).get(name) or
+             {"namespace": f"prd-{name}", "envoy_cluster": f"prd-{name}_prd-{name}-primary_80", "service": name, "kind": "grpc"})
+    v["gke_cluster"] = g.get("gke_cluster", "")
+    return v
+
+
+def _parse_ist(s: str) -> float:
+    """'2026-12-03 14:00' (IST) → epoch seconds."""
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(s.strip().replace(" IST", ""), fmt).replace(tzinfo=IST).timestamp()
+        except ValueError:
+            continue
+    raise ValueError(f"time {s!r} is not 'YYYY-MM-DD HH:MM' IST")
+
+
+def grafana_url(d: dict, key: str, dep_vars: dict, frm: float, to: float) -> str:
+    from urllib.parse import urlencode
+    db = d["grafana"]["dashboards"][key]
+    path = f"/d/{db['uid']}" + (f"/{db['slug']}" if db.get("slug") else "")
+    q = [("orgId", "1"), ("from", str(int(frm * 1000))), ("to", str(int(to * 1000)))]
+    for k, v in (db.get("vars") or {}).items():
+        val = str(v).format(**dep_vars) if "{" in str(v) else str(v)
+        if val:
+            q.append((f"var-{k}", val))
+    return f"{d['grafana']['base'].rstrip('/')}{path}?{urlencode(q)}"
+
+
+async def dashboard_links(client, keys: str = "", deployable: str = "offer-platform", minutes: int = 30,
+                          from_ist: str = "", to_ist: str = "") -> dict:
+    """Slack-ready links to the team's real dashboards for a deployable and a time window."""
+    d = load_dashboards()
+    now = time.time()
+    to = _parse_ist(to_ist) if to_ist else now
+    frm = _parse_ist(from_ist) if from_ist else (to - int(minutes or 30) * 60)
+    dep = (deployable or "offer-platform").strip()
+    dv = _deployable_vars(d, dep)
+    wanted = [k.strip() for k in (keys or "").split(",") if k.strip()] or list((d["grafana"].get("defaults") or {}).get(dv.get("kind", "grpc"), ["golang"]))
+    links, unknown = [], []
+    for k in wanted:
+        if k not in d["grafana"]["dashboards"]:
+            unknown.append(k); continue
+        db = d["grafana"]["dashboards"][k]
+        url = grafana_url(d, k, dv, frm, to)
+        label = db["title"] if not db.get("vars") else f"{db['title']} · {dv.get('namespace') or dep}"
+        links.append({"key": k, "title": db["title"], "use": db["use"], "url": url, "slack": f"<{url}|{label}>"})
+    out = {"deployable": dep, "variables": {k: v for k, v in dv.items() if k != "kind"},
+           "window_ist": f"{_ist(int(frm * 1000))} → {_ist(int(to * 1000))}", "links": links}
+    if unknown:
+        out["unknown_keys"] = unknown
+        out["known_keys"] = list(d["grafana"]["dashboards"].keys())
+    return out
+
+
+async def dashboard_catalog(client) -> dict:
+    d = load_dashboards()
+    g, s, sl = d["grafana"], d.get("superset") or {}, d.get("slack") or {}
+    return {
+        "grafana": [{"key": k, "title": v["title"], "use": v["use"]} for k, v in g["dashboards"].items()],
+        "grafana_defaults_by_kind": g.get("defaults"),
+        "deployables": list((g.get("deployables") or {}).keys()),
+        "superset": {"note": s.get("note"), "dashboards": [
+            {"key": k, "title": v["title"], "use": v.get("use"), "url": f"{s['base'].rstrip('/')}/superset/dashboard/{v['id']}/",
+             "slack": f"<{s['base'].rstrip('/')}/superset/dashboard/{v['id']}/|{v['title']}>"} for k, v in (s.get("dashboards") or {}).items()]},
+        "metabase": d.get("metabase"),
+        "slack": {"how": "read: ucl → mcp__ucl__slack_get_channel_history(channel); read: bot → slack_recent(channel)",
+                  "channels": [{"name": k, **v} for k, v in (sl.get("channels") or {}).items()]},
+    }
+
+
+async def slack_recent(client, channel: str, hours: int = 6, limit: int = 30) -> dict:
+    """Recent messages of a channel via the bot's own token (conversations.history; the bot must be a member)."""
+    import aiohttp
+    d = load_dashboards()
+    chans = (d.get("slack") or {}).get("channels") or {}
+    name = (channel or "").strip().lstrip("#")
+    cfg = chans.get(name) or next((v | {"name": k} for k, v in chans.items() if v.get("id") == name), None)
+    cid = (cfg or {}).get("id") or (name if name.startswith("C") else "")
+    if not cid:
+        return {"error": f"unknown channel {channel!r}", "known": list(chans.keys())}
+    token = os.environ.get("SLACK_BOT_TOKEN", "")
+    if not token:
+        return {"error": "SLACK_BOT_TOKEN not set in this process"}
+    oldest = time.time() - int(hours or 6) * 3600
+    connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), connector=connector) as s:
+        async with s.get("https://slack.com/api/conversations.history", params={"channel": cid, "oldest": f"{oldest:.6f}", "limit": str(int(limit or 30))},
+                         headers={"Authorization": f"Bearer {token}"}) as r:
+            data = await r.json(content_type=None)
+    if not data.get("ok"):
+        err = data.get("error", "unknown")
+        out = {"error": f"slack {err} for #{name} ({cid})"}
+        if err == "not_in_channel":
+            out["fix"] = f"invite the bot in Slack: /invite @Offers Bot in #{name}"
+            if (cfg or {}).get("read") == "ucl":
+                out["alternative"] = f"mcp__ucl__slack_get_channel_history(channel=\"{name}\") — UCL's app is a member"
+        return out
+    ws = (d.get("slack") or {}).get("workspace", "https://meesho.slack.com").rstrip("/")
+    msgs = []
+    for m in data.get("messages", []):
+        ts = m.get("ts", "0")
+        msgs.append({"time_ist": _ist(int(float(ts) * 1000)), "from": m.get("user") or m.get("bot_id") or m.get("username") or "?",
+                     "text": (m.get("text") or "")[:400], "replies": m.get("reply_count", 0),
+                     "permalink": f"{ws}/archives/{cid}/p{ts.replace('.', '')}"})
+    return {"channel": f"#{name}", "id": cid, "window_hours": int(hours or 6), "count": len(msgs), "messages": msgs,
+            "_note": "" if msgs else f"no messages in the last {hours} h"}
+
+
+COMPOSITES = {"pom_snapshot": pom_snapshot, "dashboard_links": dashboard_links, "dashboard_catalog": dashboard_catalog,
+              "slack_recent": slack_recent}
 POST_HOOKS = {"zk_grep": zk_grep}
 
 

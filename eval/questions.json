@@ -6,7 +6,8 @@
     "must": [
       "RPS",
       "\\[observed\\]",
-      "https://grafana"
+      "https://grafana",
+      "grafana-prd\\.meeshogcp\\.in/d/"
     ],
     "must_not": [
       "\\bI can'?t\\b",
@@ -21,7 +22,10 @@
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "must_tools": [
+      "dashboard_links"
+    ]
   },
   {
     "id": "q2_remap",
@@ -54,7 +58,8 @@
     "expect": "Per-topic lag numbers, consume rate, ETA, from kafka_consumer_lag_value / consumed rate PromQL; pods; ERROR patterns share.",
     "must": [
       "lag",
-      "\\[observed\\]"
+      "\\[observed\\]",
+      "grafana-prd\\.meeshogcp\\.in/d/"
     ],
     "must_not": [
       "\\bI can'?t\\b",
@@ -67,7 +72,10 @@
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "must_tools": [
+      "dashboard_links"
+    ]
   },
   {
     "id": "q4_optin_flow",
@@ -141,7 +149,8 @@
     "must": [
       "rebalance",
       "max.poll|poll",
-      "\\[observed\\]"
+      "\\[observed\\]",
+      "grafana-prd\\.meeshogcp\\.in/d/"
     ],
     "must_not": [
       "\\bI can'?t\\b",
@@ -153,7 +162,10 @@
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "must_tools": [
+      "dashboard_links"
+    ]
   },
   {
     "id": "q8_killswitch",

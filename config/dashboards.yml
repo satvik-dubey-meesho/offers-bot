@@ -1,0 +1,180 @@
+# The sources the Offers Bot may cite: the team's REAL dashboards and channels. offers_tools.py reads this file for the
+# `dashboard_links`, `dashboard_catalog` and `slack_recent` tools (declared in endpoints.yml under `sources`).
+# Sources of truth for this list: offer-platform-go/docs/service-runbook.md ("Dashboards"), Confluence "MBS Sale
+# Readiness Review 2026 : Offer Platform" (page 5769199883), Khoj's service catalog, Superset dashboard search.
+# Edit, push — the VM sync job restarts the bot. Grafana panel ids are not available (dashboards:read is denied to
+# the API user), so links open the dashboard with the time range and variables set, not a single panel.
+version: 1
+
+grafana:
+  base: https://grafana-prd.meeshogcp.in
+  gke_cluster: gke-supply-prd-ase1a          # the `bu` variable on the Envoy dashboards (second zone: gke-supply-prd-ase1c)
+  # how a deployable name becomes dashboard variables; anything not listed follows the prd-<name> pattern
+  deployables:
+    offer-platform:            {namespace: prd-offer-platform,            envoy_cluster: prd-offer-platform_prd-offer-platform-primary_80, service: offer-platform, kind: grpc}
+    offer-platform-ranking:    {namespace: prd-offer-platform-ranking,    envoy_cluster: prd-offer-platform-ranking_prd-offer-platform-ranking-primary_80, service: offer-platform, kind: grpc}
+    offer-platform-cart:       {namespace: prd-offer-platform-cart,       envoy_cluster: prd-offer-platform-cart_prd-offer-platform-cart-primary_80, service: offer-platform, kind: grpc}
+    offer-platform-go-http:    {namespace: prd-offer-platform-go-http,    envoy_cluster: prd-offer-platform-go-http_prd-offer-platform-go-http-primary_80, service: offer-platform-go-http, kind: http}
+    offer-platform-go-consumer: {namespace: prd-offer-platform-go-consumer, envoy_cluster: "", service: offer-platform-go-consumer, kind: consumer}
+    offer-platform-redemption-worker: {namespace: prd-offer-platform-redemption-worker, envoy_cluster: "", service: offer-platform-redemption-worker, kind: consumer}
+    offer-platform-supply:     {namespace: prd-offer-platform-supply,     envoy_cluster: prd-offer-platform-supply_prd-offer-platform-supply-primary_80, service: offer-platform-supply, kind: java}
+    offer-platform-worker-supply: {namespace: prd-offer-platform-worker-supply, envoy_cluster: prd-offer-platform-worker-supply_prd-offer-platform-worker-supply-primary_80, service: offer-platform-worker-supply, kind: java}
+    offer-platform-internal:   {namespace: prd-offer-platform-internal,   envoy_cluster: prd-offer-platform-internal_prd-offer-platform-internal-primary_80, service: offer-platform-internal, kind: java}
+    supplier-optin-go:         {namespace: prd-supplier-optin-go,         envoy_cluster: prd-supplier-optin-go_prd-supplier-optin-go-primary_80, service: supplier-optin-worker, kind: optin}
+    supplier-optin-panel:      {namespace: prd-supplier-optin-panel,      envoy_cluster: prd-supplier-optin-panel_prd-supplier-optin-panel-primary_80, service: supplier-optin-panel, kind: optin}
+    supplier-optin-consumer:   {namespace: prd-supplier-optin-consumer,   envoy_cluster: "", service: supplier-optin-consumer, kind: optin}
+  # default link set per deployable kind (keys below)
+  defaults:
+    grpc: [golang, envoy_grpc, go_grpc]
+    http: [golang, envoy_http, go_http]
+    consumer: [golang, mq_consumers]
+    java: [java_all, envoy_http]
+    optin: [optin_app, go_http, envoy_http]
+  dashboards:
+    golang:
+      uid: offer-platform-golang
+      slug: offer-platform-golang
+      title: Offer Platform Golang
+      use: first dashboard for any offer-platform-go deployable — per-API RPS / p99 / 2xx-4xx-5xx, pod count, local + mCache tiers, DB and Scylla errors, consumer metrics, redemption, constructs, audience caches
+      vars: {namespace: "{namespace}", pod: "$__all", cluster: "$__all"}
+    sale:
+      uid: offer-platform-sale
+      slug: offer-platform-sale-dashboard
+      title: Offer Platform Sale Dashboard
+      use: sale-day overview across all offer-platform deployables (what the war room watches)
+      vars: {}
+    envoy_grpc:
+      uid: c8b0ad92-22ec-421b-98db-205a96114121
+      slug: envoy-grpc
+      title: Envoy (gRPC)
+      use: caller-side view of a gRPC deployable (offer-platform, -ranking, -cart) — RPS, OK / non-OK, p50-p99, healthy pods, circuit breakers
+      vars: {bu: "{gke_cluster}", cluster: "{envoy_cluster}", hosts: "$__all"}
+    envoy_http:
+      uid: "000000003"
+      slug: envoy-proxy
+      title: Envoy Proxy (HTTP)
+      use: caller-side view of an HTTP deployable (offer-platform-go-http, supplier-optin-go, Java) — RPS, 2xx/4xx/5xx, latency, circuit breakers
+      vars: {bu: "{gke_cluster}", cluster: "{envoy_cluster}", hosts: "$__all"}
+    go_grpc:
+      uid: c33c6f2b-5279-44ab-a49a-acd08bc0563d
+      slug: go-grpc-services
+      title: Go gRPC Services
+      use: go-core app view by gRPC method — RPS, non-OK %, p99 by method, external dependency errors / latency, DB calls, in-memory caches
+      vars: {k8s_cluster: "$__all", env: prod, service: "{service}"}
+    go_http:
+      uid: dd671b80-7cc7-4dce-b7d6-71a7e934dd29
+      slug: go-http-services
+      title: Go HTTP Services
+      use: same as Go gRPC Services for HTTP deployables (offer-platform-go-http, supplier-optin-go)
+      vars: {k8s_cluster: "$__all", env: prod, service: "{service}"}
+    eks_infra:
+      uid: by1lhRO4k
+      slug: eks-infra-monitoring-dashboard
+      title: EKS Infra Monitoring
+      use: pod CPU / memory / restarts, node pressure, HPA
+      vars: {}
+    mq_consumers:
+      uid: b62dd5e7-b856-4e46-a275-85db701b259b
+      slug: mq-consumers-golang
+      title: MQ Consumers Golang
+      use: consumer lag per topic / partition, records consumed, fetch latency, consumer start / stop for a consumer namespace
+      vars: {cluster: "$__all", namespace: "{namespace}", instance: "$__all", pod: "$__all", topic: "$__all", client_id: "$__all"}
+    mq_producers:
+      uid: 65-TVyl4k
+      slug: ""
+      title: MQ Producers
+      use: producer send rate and errors
+      vars: {}
+    mcache_client:
+      uid: a15b905c-76ac-4528-a20c-f600e9e990a3
+      slug: mcache-client-dashboard
+      title: mCache Client
+      use: distributed cache client ops / latency / errors (offers mcache_id 30, namespace prd-offer-platform-internal)
+      vars: {}
+    dragonfly:
+      uid: dragonfly_final
+      slug: dragonfly-metrics
+      title: Dragonfly
+      use: Dragonfly / Redis node health, memory, ops
+      vars: {}
+    scylla_overview:
+      uid: overview-5-1-draft
+      slug: overview
+      title: Scylla Overview
+      use: cluster scyl-dmnd-offer-offrnew — load, latency, errors, compactions
+      vars: {}
+    scylla_keyspace:
+      uid: ks-5-1
+      slug: keyspace
+      title: Scylla Keyspace
+      use: per-table reads / writes / latency for keyspace offerplatform
+      vars: {}
+    scylla_cql:
+      uid: cql-5-1
+      slug: scylla-cql
+      title: Scylla CQL
+      use: CQL query mix, prepared statements, paging
+      vars: {}
+    scylla_tablets:
+      uid: bf8ab1e7-39ad-4f53-b323-f8d3e23dd91a
+      slug: detailed-with-tablets-info
+      title: Scylla Detailed (tablets)
+      use: per-node / per-tablet detail when one node or shard misbehaves
+      vars: {}
+    scylla_manager:
+      uid: manager-3-0
+      slug: scylla-manager-metrics
+      title: Scylla Manager
+      use: repairs and backups
+      vars: {}
+    java_all:
+      uid: _0FNV9d4k
+      slug: offers-eks-all-microservices
+      title: Offers EKS All Microservices (Java)
+      use: the Java deployables (offer-platform-supply, -worker-supply, -internal) — redeem / forfeit path
+      vars: {}
+    telegraf_java:
+      uid: 2I_RCyM7k
+      slug: telegraf-services-dashboard-2
+      title: Telegraf Services (Java)
+      use: JVM deep-dive for the Java services
+      vars: {}
+    uptime_grpc:
+      uid: w72igLl4ka
+      slug: ""
+      title: System Uptime - gRPC
+      use: availability % and error-rate SLA panels for one gRPC envoy cluster
+      vars: {cluster: "{envoy_cluster}", threshold_latency_threshold: "100"}
+    optin_app:
+      uid: a12982d7-80ea-47ad-bbaf-cf175bee1f83
+      slug: ""
+      title: Supplier Optin Go application layer metrics
+      use: supplier-optin-go — sale-insight ingestion funnel, RPS / 4xx / 5xx per API, offer creation, errors by cause
+      vars: {k8s_cluster: "$__all", env: prod, service: "{service}"}
+
+superset:
+  base: https://di-prd-superset.meesho.com
+  note: lake data (D-1 unless the chart says live). Read numbers with mcp__ucl__superset_list_dashboard_charts(dashboard_id) → superset_get_chart_data(chart_id); cite the dashboard link.
+  dashboards:
+    offers:                  {id: 3913, title: Offers Dashboard,                 use: offer counts, serving and GMV by event / type}
+    supplier_offers_tracking: {id: 4239, title: Supplier Offers Tracking,        use: supplier opt-in → discount → offer funnel}
+    sale_serving_tracker:    {id: 6356, title: sale offers serving tracker,      use: sale-day serving tracker}
+    offers_master_hygiene:   {id: 3124, title: Offers_master_hygene,             use: offers_master table hygiene checks}
+    offer_health_grocery:    {id: 6341, title: Offer Health · Grocery,           use: Meesho Grocery offers health}
+    brand_offers_mall_share: {id: 6486, title: Brand Offers | Property share of Mall OC (DoD), use: brand offers share of Mall order count}
+
+metabase:
+  base: https://metabase-main.bi.meeshogcp.in
+  note: link-only — the bot has no Metabase API. Lake tables are listed in Confluence "Useful Metabase Tables" (page 5706186802); for numbers use the Superset tools above.
+
+slack:
+  workspace: https://meesho.slack.com
+  # read: ucl  → mcp__ucl__slack_get_channel_history(channel=<name>) (UCL's app is a member)
+  # read: bot  → slack_recent(channel=<name>) with the bot's own token (the bot must be invited: /invite @Offers Bot)
+  channels:
+    offers-infra-alerts:  {id: C03PW5LFBK5, read: ucl, use: Prometheus / PagerDuty infra alerts for offers (primary @offers-oncall) — the first place to look for a firing alert}
+    platform-mq:          {id: C05786NBUJW, read: ucl, use: Kafka / MQ platform incidents and broker-side announcements}
+    offers-product-tech:  {id: C032Q9TMH2A, read: bot, use: product + tech questions and on-call escalations (444 members)}
+    offers-info-alerts:   {id: C04NKTF1HCK, read: bot, use: info-level offers alerts (webhook)}
+    offers-tech-only:     {id: C04SL982YVA, read: bot, use: offers engineers' channel}
+    offers-test:          {id: C0CCLR5DE5A, read: bot, use: bot test channel}

@@ -81,6 +81,23 @@ not a chat assistant.
 - Owners: `metadata_server_get_service` / `ringmaster_get_application prd-offer-platform` (primary vivek.s, atul.parthasarathy).
 - Runbook: Confluence 4361879776 · FAQ 4375511159 · incident log 2768241242 · Kaizen job `prd-kaizen-automation`.
 
+## Sources beyond metrics — Slack, Superset, Metabase (`mcp__sources__*`)
+- **`dashboard_links(keys, deployable, minutes | from_ist/to_ist)`** → Slack-ready links to the team's REAL Grafana
+  dashboards (Offer Platform Golang, Envoy gRPC / HTTP, Go gRPC / HTTP Services, MQ Consumers, Scylla, mCache,
+  Dragonfly, Java, Sale dashboard) with the window and the deployable's variables set. **Every *Evidence:* link to a
+  metric comes from here**, with the window you actually looked at. `explore_url` from `prometheus_run_query` is
+  allowed only for an ad-hoc query no dashboard covers, and then at most one. `dashboard_catalog()` lists the keys.
+- **Slack is a source.** On every health / incident / "anything going on" / lag question read the last 6 h of
+  `#offers-infra-alerts` (`mcp__ucl__slack_get_channel_history(channel="offers-infra-alerts")`) and, for MQ, `#platform-mq`;
+  `slack_recent(channel)` reads channels the bot is in. Report it as a fact: `• alerts: none in #offers-infra-alerts
+  (6 h) [observed]` or `• alert OfferPlatform5xx firing since 14:02 IST, Priya on it (<permalink|#offers-infra-alerts>)`.
+  A firing alert or a human already investigating goes in the card and the permalink in *Evidence:*.
+- **Superset = business numbers** (lake data, D-1): Offers Dashboard, Supplier Offers Tracking, sale offers serving
+  tracker, Offers_master_hygene, Offer Health · Grocery — links and ids in `dashboard_catalog()`; read a number with
+  `mcp__ucl__superset_list_dashboard_charts(dashboard_id)` → `superset_get_chart_data(chart_id)` and cite the dashboard
+  link. **Metabase** (metabase-main.bi.meeshogcp.in) is link-only: the bot cannot query it; say so in one clause and
+  use Superset / the lake for the number.
+
 ## Grafana map (UIDs for `prometheus_fetch_dashboard`; use the panel PromQL with variables substituted)
 - Envoy HTTP `000000003` · Envoy gRPC `c8b0ad92-22ec-421b-98db-205a96114121` · Go Core (path-wise rps/p99/non-2xx)
   `b0476ac0-e909-4eb5-a35c-44201cec6b38` · Java common `728956c3-1678-4c92-b43e-5264879201f8`
@@ -104,7 +121,8 @@ not a chat assistant.
   circuit breakers `envoy_cluster_circuit_breakers_default_rq_open`
 - Path-wise (Go Core): `sum(rate(api_request_count_value{service="offer-platform", path!~"/health|/actuator/prometheus", grpc_status_code!=""})) by (path, grpc_status_code)`
   and `avg(api_request_latency_99_percentile{service="offer-platform", ...}) by (path)`
-- Every `prometheus_run_query` result has an `explore_url` — include it as the evidence link. Never hand-build Grafana URLs.
+- Evidence links are `dashboard_links(...)` output (the real dashboards, same window). `explore_url` only for an
+  ad-hoc query no dashboard covers. Never hand-build a Grafana URL.
 
 ## Offer data tools (`mcp__offers__*`) — offer-platform-go debug endpoints, read-only
 Use these for *data* questions ("why is offer X not on product Y / for user Z", "is this offer live", "what does the
@@ -151,7 +169,8 @@ hop that disagrees and its owner (optin submission / worker consumer / offer-pla
 `references/supplier-optin.md`.
 
 ## Playbook by question type
-*"Is X up / healthy?"* — in this order, stop when the verdict is clear:
+*"Is X up / healthy?"* — in this order, stop when the verdict is clear (and in the same turn: `#offers-infra-alerts`
+last 6 h via UCL `slack_get_channel_history`, plus `dashboard_links(deployable=X)` for the Evidence line):
 1. Envoy RPS + error rate + p99 for the main deployable (15 min) → verdict UP / DEGRADED / DOWN.
 2. Healthy pods vs `ringmaster_get_application` desired; `elasticsearch_search_k8s_events` for FailedScheduling / OOM / probe failures.
 3. `elasticsearch_summarize_log_patterns` (ERROR, 15 min) → top 3 patterns with share; name the downstream (AB, mCache, Scylla, Redis).
@@ -264,7 +283,9 @@ Rules:
   Exactly one group per answer. "Route to pricing" means the pricing group mention, not a list of names. A by-design
   answer or a pure information question tags nobody and says `*Do:* nothing`. Human-only steps (kubectl, Argo, Vault,
   re-upload) are the action, never a list. Full table with the reasoning: `references/oncall-handles.md`.
-- **Evidence.** ≤ 3 links, inline, `<url|label>` from tool results only.
+- **Evidence.** ≤ 3 links, inline, `<url|label>` from tool results only — real dashboards from `dashboard_links`
+  (Grafana `/d/…`), a Superset dashboard for a business number, a Slack permalink for an alert or thread. Not Explore
+  URLs when a dashboard exists.
 - **Details part.** Same voice, bullets only, exact IST, ≤ 40 lines. For "entire timeline" questions: one bullet per hop
   (opt-in → discount submission → offer creation → POM → serving) with the IST time and the fact at each hop.
 - Never: markdown tables, `---` separators (other than the DETAILS marker), emoji headers, *Not checked* / *Limitations*

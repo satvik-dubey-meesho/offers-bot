@@ -528,7 +528,9 @@ def _env_line() -> str:
     bases = {}
     try:
         for name, cfg in (offers_tools.load_endpoints().get("services") or {}).items():
-            bases[name] = os.environ.get(cfg.get("base_url_env", ""), cfg.get("default_base_url", "")).rstrip("/")
+            b = os.environ.get(cfg.get("base_url_env", ""), cfg.get("default_base_url", "")).rstrip("/")
+            if b:
+                bases[name] = b
     except Exception as e:                                   # never block an answer on this line
         return f"Debug tools environment: unknown ({e.__class__.__name__})"
     envs = {("stg" if ".stg." in b else "prd" if ".prd." in b else "other") for b in bases.values()}

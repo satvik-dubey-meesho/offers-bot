@@ -14,6 +14,7 @@ through the **Bifrost** LLM gateway and grounding from read-only MCPs (UCL, Khoj
 | `skills/offers-oncall/references/known-cases.md` | real #offers-product-tech cases (Jun–Oct 2026) distilled by question shape: rule, proof, action, owner — the bot matches a question to a case before investigating |
 | `docs/channel-cases/*.md` | the raw per-thread extracts behind known-cases (with permalinks); not shipped to the bot. Refresh: re-run the mining prompt in `docs/channel-cases/README.md` for a new date range, distill, append |
 | `eval/run_eval.py` + `eval/questions.json` | offline question set + runner (`must` / `must_not` regex checks); questions tagged `"env": "stg"` run against staging, the rest against prd; answers (Slack card, Details, raw) land in `eval/out/<ts>/`; exit 1 on any flag — run after every skill change |
+| `config/dashboards.yml` | the REAL dashboards and channels the bot cites: Grafana (uid, variables per deployable, what each shows), Superset, Metabase, Slack channels and how each is read; feeds the `mcp__sources__*` tools `dashboard_links` / `dashboard_catalog` / `slack_recent` |
 | `eval/test_shaper.py` | offline card-shaper checks (verdict line, bullet cap, Do routing, no stub fragments); no model calls — run after any change to `_clip` / `_shape_card` |
 | `slack-app-manifest.yaml` | scopes + events for app `A09L32JR7J5` (paste before IT installs) |
 | `.env.example` | every variable; becomes `/etc/offers-bot/env` on a VM |

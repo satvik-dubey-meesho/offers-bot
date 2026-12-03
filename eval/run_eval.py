@@ -47,6 +47,9 @@ async def run_one(q, out_dir, sem):
         flags.append("yellow circle used")
     if re.search(r"🟠", card) and not re.search(r"DEGRADED", card):
         flags.append("orange without DEGRADED")
+    ev = next((l for l in card_lines if l.lower().startswith("*evidence")), "")
+    if "/explore?" in ev and "/d/" not in ev:
+        flags.append("Evidence uses Explore URLs, no real dashboard link")
     for bad in q.get("must_not", []):
         if re.search(bad, shown, re.I):
             flags.append(f"must_not matched: {bad!r}")
