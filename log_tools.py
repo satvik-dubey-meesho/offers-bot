@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta
 from urllib.parse import unquote_plus
 
@@ -297,17 +298,33 @@ async def _enrich(S: _Sessions, svc: str, repo: str, level: str, win, ywin, p: d
     return out
 
 
+def _window_between(frm: float, to: float):
+    IST = _ot().IST
+    f = "%Y-%m-%dT%H:%M:%S"
+    a, b = datetime.fromtimestamp(frm, IST), datetime.fromtimestamp(to, IST)
+    return a.strftime(f), b.strftime(f), f"{a.strftime('%Y-%m-%d %H:%M')} → {b.strftime('%H:%M')} IST"
+
+
+def _resolve_window(minutes: int, from_ist: str = "", to_ist: str = ""):
+    """(frm_ts, to_ts): an explicit IST window when given, else `minutes` back from now."""
+    ot = _ot()
+    to = ot._parse_ist(to_ist) if to_ist else time.time()
+    frm = ot._parse_ist(from_ist) if from_ist else to - int(minutes or 15) * 60
+    return frm, to
+
+
 async def kibana_errors(client, deployable: str = "offer-platform", minutes: int = 15, level: str = "ERROR",
-                        top: int = 5, query: str = "") -> dict:
-    """What is erroring in a deployable's logs right now, and what each error IS."""
+                        top: int = 5, query: str = "", from_ist: str = "", to_ist: str = "") -> dict:
+    """What is erroring in a deployable's logs right now (or in a past IST window), and what each error IS."""
     d, k = _cfg()
     svc, dv = _service_for(d, deployable)
     repo = dv.get("repo") or ""
     level = (level or "ERROR").upper()
-    minutes = int(minutes or 15); top = max(1, min(int(top or 5), 6))
-    win = _window(minutes); ywin = _window(minutes, shift_hours=24)
+    top = max(1, min(int(top or 5), 6))
+    frm, to = _resolve_window(minutes, from_ist, to_ist)
+    minutes = max(1, int(round((to - frm) / 60)))
+    win = _window_between(frm, to); ywin = _window_between(frm - 86400, to - 86400)
     start, end, win_txt = win
-    to = datetime.now(_ot().IST).timestamp(); frm = to - minutes * 60
     async with _Sessions(["ucl", "smaran"]) as S:
         args = {"service_name": svc, "start": start, "end": end, "log_level": level, "max_patterns": top + 5}
         if query:
@@ -337,13 +354,14 @@ async def kibana_errors(client, deployable: str = "offer-platform", minutes: int
 
 
 async def kibana_logs(client, deployable: str = "offer-platform", query: str = "", minutes: int = 15,
-                      level: str = "any", max_logs: int = 10) -> dict:
+                      level: str = "any", max_logs: int = 10, from_ist: str = "", to_ist: str = "") -> dict:
     """Raw log lines (IST time, pod, trace id, message) for a deployable, window and optional KQL filter, plus the
     Kibana link for exactly that search. `query='trace_id: "<id>"'` follows one request."""
     d, _k_ = _cfg()
     svc, dv = _service_for(d, deployable)
-    minutes = int(minutes or 15)
-    start, end, win_txt = _window(minutes)
+    frm, to = _resolve_window(minutes, from_ist, to_ist)
+    minutes = max(1, int(round((to - frm) / 60)))
+    start, end, win_txt = _window_between(frm, to)
     args = {"service_name": svc, "start": start, "end": end, "max_logs": max(1, min(int(max_logs or 10), 50)),
             "include_context": True, "log_level": (level or "any")}
     if query:

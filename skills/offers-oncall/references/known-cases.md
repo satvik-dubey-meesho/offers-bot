@@ -8,6 +8,27 @@ the bot never runs them; it names the action and the owner to tag. Note the **ol
 2026**: "snapshot re-trigger" cases (Part 2 A1/B1) are historical; a new report with that shape means the seller is not in
 the migrated cohort. Full extracts with permalinks: `docs/channel-cases/*.md` in the repo (not shipped to the bot).
 
+# Part 0 — live incidents the bot was tested on (Dec 2026)
+
+## E. Serving failures caused by event data
+
+**E1. Event disabled after offers were mapped → serving 5xx** (3 Dec 2026, event 1020 "Jan-Feb-Mar: 16 Days") — timeline from
+`#event-update-channel`: event created 16:41 IST (amar.g) → programs BASE 100050 (16:43) and FLASH 100051 (16:58) added →
+offers created/mapped for it → program BASE disabled 17:40 and the EVENT disabled 17:55 IST (om.maind, test reasons) →
+from ~17:58 `offer_remap_outcome_count_value{outcome="event_not_found_in_cache", event_id="1020"}` goes non-zero on
+prd-offer-platform and prd-offer-platform-ranking → `applyModifiedTimeSlotRemap` (offer-platform-go
+`productsupplier/entity_mapper.go`, commit 19bf56e) treats the unresolved event as a fatal mapping error → logs
+"modified slot remap could not resolve every event" + "Error fetching offer ids" → FetchUserOffersV3 / FetchOfferIds return
+gRPC Internal (13), ~1/s on 40–100k rps → GRPC_5XX_Alert_Contour_GKE pages at 18:35, 18:50 (offer-platform), 19:14, 19:26
+(ranking), assigned Saket Sarraf. The event API omits missing/invalid ids from HTTP-200 responses, so event-service health
+looks fine. Fix: offer-platform-go PR #1560 (remap skips disabled events, merged 19:50 IST) — until deployed, disable /
+unmap the offers that reference the event (BizOps disable upload); do not flip `event.dateRemapping.enabled` (it changes
+sale schedules). What the bot must say: who disabled what when, remaps failing per second and since when, the RPC that
+fails for callers, affected example pid/sid from the logs, the fix and whether the serving build has it. Checks:
+`event_snapshot(1020)` → `remap_failures("offer-platform")` → `kibana_errors(deployable="offer-platform", query='"could not
+resolve every event"')` → `pom_snapshot(pid, sid)` for one affected pair → `#offers-infra-alerts` threads →
+`ringmaster_list_service_deployments("offer-platform-go")`.
+
 # Part 1 — 28 Sep → 28 Oct 2026
 
 ## A. Seller panel errors (supplier-optin) — the most frequent class

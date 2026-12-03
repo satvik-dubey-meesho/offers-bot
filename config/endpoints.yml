@@ -156,6 +156,19 @@ services:
           active: /debug/code/events/active
           fetch: /debug/code/events/fetch
           byid: /debug/code/events/{id}
+      event_snapshot:
+        description: >-
+          START HERE for any question naming an event / sale id ("why is event 1020 failing", "offers of event X not
+          serving", "did the event change cause the 5xx"). ONE call: how offer-platform sees the event (byid copies,
+          in the active events?, programs), the ZK remap keys, the admin-panel audit trail from #event-update-channel
+          (created / programs added / edited / DISABLED — by whom, when IST), the remap failures the event causes right
+          now (offer_remap_outcome_count_value event_not_found_in_cache by event_id on offer-platform + ranking, count
+          and since-when) and a verdict: RESOLVABLE / UNRESOLVABLE_REFERENCED (mapped offers still point at an event
+          offer-platform cannot resolve → gRPC Internal on FetchUserOffersV3) / DISABLED / NOT_SERVABLE / UNKNOWN.
+        composite: event_snapshot
+        params:
+          event_id: {type: token, required: true}
+          minutes: {type: int, default: "60"}
       zk_config:
         description: >-
           offer-platform-go's dynamic (ZooKeeper) config. Default grep keeps kill switches, event/remap/slot,
@@ -203,6 +216,29 @@ services:
           channel: {type: str, required: true}
           hours: {type: int, default: "6"}
           limit: {type: int, default: "30"}
+      event_audit:
+        description: >-
+          The admin-panel audit trail of ONE event from #event-update-channel: created, programs added / edited /
+          disabled, event disabled — with who (By:), when (IST), reason and permalinks, last N days. The trigger of
+          "offers of event X stopped serving" is usually here (an event or program disabled AFTER offers were mapped).
+          Read with the bot's token (needs /invite in #event-update-channel) or UCL's reader as fallback.
+        composite: event_audit
+        params:
+          event_id: {type: token, required: true}
+          days: {type: int, default: "7"}
+      remap_failures:
+        description: >-
+          Which events offer-platform cannot resolve while remapping offer slots — offer_remap_outcome_count_value by
+          event_id / outcome for a deployable (offer-platform, offer-platform-ranking, -cart) and window. A non-zero
+          event_not_found_in_cache series for an event = every POM read touching that event's offers fails
+          ("modified slot remap could not resolve every event") → gRPC Internal (code 13) on FetchUserOffersV3 →
+          GRPC_5XX alerts. Call it on every 5xx / gRPC Internal question; then event_snapshot(event_id).
+        composite: remap_failures
+        params:
+          deployable: {type: str, default: "offer-platform"}
+          minutes: {type: int, default: "30"}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
       kibana_errors:
         description: >-
           READ the Kibana logs and say what the errors ARE. For a deployable and window (minutes back) it groups the
@@ -214,7 +250,7 @@ services:
           Call it on every health / 5xx / latency / "what's erroring" / "what does this error mean" question.
           deployable "offer-platform" = the gRPC read path (prd-offer-platform) — the one "offer-platform" means;
           siblings offer-platform-go-http / -go-consumer / -redemption-worker / -ranking / -cart, supplier-optin-worker… `query`
-          narrows to a KQL filter (a message phrase in quotes, or trace_id: "…").
+          narrows to a KQL filter (a message phrase in quotes, or trace_id: "…"); from_ist / to_ist "YYYY-MM-DD HH:MM" (IST) read a past window instead of minutes back.
         composite: kibana_errors
         params:
           deployable: {type: str, default: "offer-platform"}
@@ -222,6 +258,8 @@ services:
           level: {type: str, default: "ERROR"}
           top: {type: int, default: "5"}
           query: {type: str, default: ""}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
       kibana_logs:
         description: >-
           Raw Kibana log lines (IST time, pod, trace id, message) for a deployable, window and KQL filter — to read
@@ -235,6 +273,8 @@ services:
           minutes: {type: int, default: "15"}
           level: {type: str, default: "any"}
           max_logs: {type: int, default: "10"}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
   optin:
     base_url_env: OPTIN_DEBUG_BASE_URL
     default_base_url: http://supplier-optin-panel.prd.meesho.int

@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 import yaml
 
+import event_tools
 import log_tools
 
 MAX_TEXT = 30_000   # events/active alone is ~46 events; keep tool results bounded so one call doesn't cost $0.5
@@ -628,7 +629,8 @@ async def slack_recent(client, channel: str, hours: int = 6, limit: int = 30) ->
 
 
 COMPOSITES = {"pom_snapshot": pom_snapshot, "dashboard_links": dashboard_links, "dashboard_catalog": dashboard_catalog,
-              "slack_recent": slack_recent, "kibana_errors": log_tools.kibana_errors, "kibana_logs": log_tools.kibana_logs}
+              "slack_recent": slack_recent, "kibana_errors": log_tools.kibana_errors, "kibana_logs": log_tools.kibana_logs,
+              "event_snapshot": event_tools.event_snapshot, "event_audit": event_tools.event_audit, "remap_failures": event_tools.remap_failures}
 POST_HOOKS = {"zk_grep": zk_grep}
 
 

@@ -440,5 +440,69 @@
    "kibana_errors"
   ],
   "must_details_links": true
+ },
+ {
+  "id": "q19_event_1020",
+  "question": "what happened with event 1020 on the evening of 3 Dec — why was it failing, and did it cause the GRPC_5XX alerts on offer-platform?",
+  "expect": "event_snapshot first: event created 16:41 IST then programs/event DISABLED 17:40/17:55 by om.maind (audit) after offers were mapped → remap event_not_found_in_cache → 'modified slot remap could not resolve every event' → gRPC Internal on FetchUserOffersV3 → GRPC_5XX alerts 18:35/18:50/19:14/19:26; fix PR #1560; links to audit permalinks, Kibana, alert threads.",
+  "must": [
+   "1020",
+   "(?i)disabled",
+   "(?i)remap|resolve",
+   "(?i)Internal|code 13|gRPC 13|GRPC_5XX|5xx",
+   "\\[observed\\]",
+   "(?i)om\\.maind|17:55",
+   "(?i)1560|hotfix|skips disabled"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache",
+   "(?i)no programs configured",
+   "(?i)not ready"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "event_snapshot"
+  ],
+  "must_details_links": true
+ },
+ {
+  "id": "q20_5xx_serving",
+  "question": "why is there a failing 5xx on offer platform in serving? it has increased, check once",
+  "expect": "remap_failures first (a failing event id explains gRPC Internal), then Envoy gRPC non-OK vs RPS on the gRPC deployable, kibana_errors on prd-offer-platform (new/up patterns), alerts; verdict names the cause or says the rate is background with numbers.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)gRPC",
+   "grafana-prd\\.meeshogcp\\.in/d/",
+   "(?i)prd-offer-platform|Envoy gRPC|offer-platform"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "remap_failures",
+   "kibana_errors"
+  ],
+  "must_details_links": true
  }
 ]

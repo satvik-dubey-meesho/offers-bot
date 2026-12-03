@@ -217,6 +217,116 @@ def test_graphs_footer_labels_kibana_by_query():
     assert "|logs: Error while making request to AB_SERVICE…>" in out, out
 
 
+# ---------------------------------------------------------------- event_tools (audit trail, remap failures, snapshot), offline
+import event_tools
+
+_AUDIT_MSGS = [
+    {"ts": "1796296300.000000", "text": "<!subteam^S07RQRFRW02> *`Admin Panel` :* *New event created*\n*Event:* *Jan-Feb-Mar: 16 Days* (ID *1020*)\n*Runs:* 01 Jan 2027, 12:00 AM → 05 Apr 2027, 11:59 PM (95 days)\n*Status:* Upcoming\n\n*By:* amar.g · 03 Dec 2026, 4:41 PM\n*View event:* <https://admin.meeshosupply.com/admin-platform-hub/promotions/events/1020>"},
+    {"ts": "1796296400.000000", "text": "<!subteam^S07RQRFRW02> *`Admin Panel` :* *New program added*\n*Program:* *BASE* (ID *100050*)\n*Event:* *Jan-Feb-Mar: 16 Days* (ID *1020*)\n*Name:* Amar\n*Runs:* 03 Jan 2027, 12:00 AM → 04 Jan 2027, 11:59 PM (2 days)\n*Cohorts:* All suppliers\n*Status:* Upcoming\n\n*By:* amar.g · 03 Dec 2026, 4:43 PM"},
+    {"ts": "1796296900.000000", "text": "*`Admin Panel` :* *New event created*\n*Event:* *Other sale* (ID *1021*)\n*By:* someone · 03 Dec 2026, 4:50 PM"},
+    {"ts": "1796297400.000000", "text": "<@U08US8BCLA2|Priyanshu Gupta> :large_yellow_circle: Now watching sale 1020\nSale: Jan-Feb-Mar: 16 Days (1020)\nFound: 3 Dec 5:00 pm"},
+    {"ts": "1796299800.000000", "text": "<!subteam^S07RQRFRW02> *`Admin Panel` :* *Program disabled*\n*Program:* *BASE* (ID *100050*)\n*Event:* *Jan-Feb-Mar: 16 Days* (ID *1020*)\n*Reason:* qweasewserdse resreded tfdtrcd\n*Was:* Upcoming · last slot ends 03 Jan 2027, 11:59 PM\n*Also switched off (1):* FLASH 100051\n_This can't be undone._\n\n*By:* om.maind · 03 Dec 2026, 5:40 PM"},
+    {"ts": "1796300700.000000", "text": "<!subteam^S07RQRFRW02> *`Admin Panel` :* *Event disabled*\n*Event:* *Jan-Feb-Mar: 16 Days* (ID *1020*)\n*Reason:* wefewf edfwer werewrwe\n*Was:* Upcoming · 01 Jan 2027, 12:00 AM → 05 Apr 2027, 11:59 PM\n*Programs switched off (0):* none\n_This can't be undone._\n\n*By:* om.maind · 03 Dec 2026, 5:55 PM"},
+]
+
+
+def test_audit_parsing():
+    p = event_tools.parse_audit_message(_AUDIT_MSGS[1]["text"])
+    assert p["kind"] == "New program added" and p["event_id"] == "1020" and p["program"] == "BASE" and p["program_id"] == "100050" and p["by"] == "amar.g", p
+    p = event_tools.parse_audit_message(_AUDIT_MSGS[5]["text"])
+    assert p["kind"] == "Event disabled" and p["by"] == "om.maind" and p["reason"].startswith("wefewf") and "Was: Upcoming" in p["detail"], p
+    assert event_tools.parse_audit_message(_AUDIT_MSGS[3]["text"])["kind"] == "watcher: now watching"
+    assert event_tools.mentions_event(_AUDIT_MSGS[3]["text"], "1020") and not event_tools.mentions_event(_AUDIT_MSGS[2]["text"], "1020")
+    assert not event_tools.mentions_event("event 10200 something", "1020")
+
+
+def test_event_audit_timeline():
+    real = event_tools._bot_history
+    async def fake(cid, oldest, max_pages=5):
+        assert cid == "C03TM2RD6JC"
+        return list(reversed(_AUDIT_MSGS))          # Slack returns newest first
+    event_tools._bot_history = fake
+    try:
+        r = asyncio.run(event_tools.event_audit(None, "1020", 7))
+    finally:
+        event_tools._bot_history = real
+    assert r["source"] == "bot" and r["count"] == 5 and [x["kind"] for x in r["timeline"]][0] == "New event created", r["timeline"]
+    assert r["disabled"] and r["disabled_by"] == "om.maind" and r["created_by"] == "amar.g" and r["event"] == "Jan-Feb-Mar: 16 Days"
+    assert "EVENT DISABLED" in r["summary"] and "by om.maind" in r["summary"] and "program BASE 100050 DISABLED" in r["summary"] and "created 2026-12-03 16:41 IST by amar.g" in r["summary"], r["summary"]
+    assert r["timeline"][-1]["permalink"].endswith("/archives/C03TM2RD6JC/p1796300700000000")
+
+
+class _FakeProm:
+    def __init__(self, names): self.tools = {"ucl": set()}
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): return False
+    async def call(self, server, tool, args):
+        q = args["query"]
+        if "increase(" in q:
+            return {"result": [{"metric": {"event_id": "1020", "outcome": "event_not_found_in_cache"}, "value": [1796306000, "5135"]},
+                               {"metric": {"event_id": "1016", "outcome": "success"}, "value": [1796306000, "88000"]}], "explore_url": "https://grafana-prd.meeshogcp.in/explore?x"}
+        return {"series": [{"labels": {"event_id": "1020"}, "values": [[1796300100, "0"], [1796300400, "0.4"], [1796306000, "1.2"]]}]}
+
+
+def test_remap_failures_by_event():
+    real = log_tools._Sessions
+    log_tools._Sessions = _FakeProm
+    try:
+        r = asyncio.run(event_tools.remap_failures(None, "offer-platform", 30))
+    finally:
+        log_tools._Sessions = real
+    f = r["failing_events"]
+    assert len(f) == 1 and f[0]["event_id"] == "1020" and f[0]["not_found"] == 5135 and f[0]["rate_now_per_s"] == 1.2 and f[0]["rate_peak_per_s"] == 1.2, f
+    assert f[0]["first_failure_ist"].startswith("2026-12-03 17:5"), f[0]
+    assert r["all_events_seen"] == ["1016", "1020"] and r["explore_url"].startswith("https://grafana") and 'kubernetes_namespace="prd-offer-platform"' in r["query"]
+
+
+class _FakeOffers:
+    async def call(self, tool, **kw):
+        if tool == "events" and kw.get("mode") == "byid":
+            return {"legacy": {"id": 1020, "name": "Jan-Feb-Mar: 16 Days", "is_valid": True, "start_time": 1798741800000, "end_time": 1806985799000, "programs": []}, "cached": {"id": 1020}}
+        if tool == "events":
+            return {"events": [{"id": 1016, "name": "FSMS"}, {"id": 1011}]}
+        if tool == "zk_config":
+            return {"event.dateRemapping.enabled": "true"}
+        raise AssertionError(tool)
+
+
+def test_event_snapshot_verdict():
+    real_a, real_r = event_tools.event_audit, event_tools.remap_failures
+    async def fake_audit(client, eid, days=7):
+        return {"disabled": True, "disabled_at_ist": "2026-12-03 17:55 IST", "disabled_by": "om.maind", "summary": "created … · EVENT DISABLED 2026-12-03 17:55 IST by om.maind"}
+    async def fake_remap(client, deployable="offer-platform", minutes=30, from_ist="", to_ist=""):
+        if deployable == "offer-platform":
+            return {"deployable": deployable, "failing_events": [{"event_id": "1020", "not_found": 5135, "first_failure_ist": "2026-12-03 17:58 IST", "rate_now_per_s": 1.2}]}
+        return {"deployable": deployable, "failing_events": []}
+    event_tools.event_audit, event_tools.remap_failures = fake_audit, fake_remap
+    try:
+        r = asyncio.run(event_tools.event_snapshot(_FakeOffers(), "1020", 60))
+    finally:
+        event_tools.event_audit, event_tools.remap_failures = real_a, real_r
+    assert r["state"] == "UNRESOLVABLE_REFERENCED", r["verdict"]
+    v = r["verdict"]
+    assert "5135 event_not_found_in_cache" in v and "since 2026-12-03 17:58 IST" in v and "DISABLED 2026-12-03 17:55 IST by om.maind" in v and "gRPC Internal" in v, v
+    assert r["offer_platform_view"]["present_in_offer_platform"] and r["offer_platform_view"]["in_active_events"] is False and r["remap_failures"][0]["deployable"] == "offer-platform"
+    # resolvable case: no failures, no disable, in active list with programs
+    async def ok_audit(client, eid, days=7): return {"disabled": False, "summary": "no admin-panel changes"}
+    async def ok_remap(client, deployable="offer-platform", minutes=30, from_ist="", to_ist=""): return {"deployable": deployable, "failing_events": []}
+    class _Ok(_FakeOffers):
+        async def call(self, tool, **kw):
+            if tool == "events" and kw.get("mode") == "byid":
+                return {"legacy": {"id": 1016, "is_valid": True, "programs": [{"program_id": 1, "type": "BASE"}]}}
+            if tool == "events":
+                return {"events": [{"id": 1016}]}
+            return {}
+    event_tools.event_audit, event_tools.remap_failures = ok_audit, ok_remap
+    try:
+        r = asyncio.run(event_tools.event_snapshot(_Ok(), "1016", 60))
+    finally:
+        event_tools.event_audit, event_tools.remap_failures = real_a, real_r
+    assert r["state"] == "RESOLVABLE", r["verdict"]
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

@@ -225,3 +225,4 @@ slack:
     offers-info-alerts:   {id: C04NKTF1HCK, read: bot, use: info-level offers alerts (webhook)}
     offers-tech-only:     {id: C04SL982YVA, read: bot, use: offers engineers' channel}
     offers-test:          {id: C0CCLR5DE5A, read: bot, use: bot test channel}
+    event-update-channel: {id: C03TM2RD6JC, read: bot, use: admin-panel audit trail — every event / program create, edit, disable with who and when; the first place to look when an event or its offers misbehave (event_audit reads it)}
