@@ -211,8 +211,9 @@ services:
           failure — i/o timeout, context deadline, HTTP 4xx/5xx, empty, panic — the fallback the code takes, known
           noise or not, and today vs the same window yesterday), the exact message, pods, trace ids, the source line
           that logs it (repo/path:line), a Kibana link for exactly that pattern and the dependency's dashboards.
-          Call it on every health / 5xx / latency / "what's erroring" / "what does this error mean" question
-          (offer-platform, offer-platform-go-http, offer-platform-go-consumer, supplier-optin-worker, …). `query`
+          Call it on every health / 5xx / latency / "what's erroring" / "what does this error mean" question.
+          deployable "offer-platform" = the gRPC read path (prd-offer-platform) — the one "offer-platform" means;
+          siblings offer-platform-go-http / -go-consumer / -redemption-worker / -ranking / -cart, supplier-optin-worker… `query`
           narrows to a KQL filter (a message phrase in quotes, or trace_id: "…").
         composite: kibana_errors
         params:

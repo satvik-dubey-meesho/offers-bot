@@ -104,6 +104,10 @@ not a chat assistant.
 A pattern name is not an answer. "92.6% `all_product_supplier_maps missing or empty`" tells on-call nothing; "mCache
 context-deadline on the user-supplier map lookup, falls back to DB, steady vs yesterday, logged at
 `retrieval_handler.go:110`" does. `kibana_errors` does the reading in one call — use its fields, do not re-derive them:
+- **Which deployable.** "offer-platform" means the gRPC read path, deployable `offer-platform` (namespace
+  `prd-offer-platform`, 90k+ rps) — read it FIRST; `offer-platform-go-http`, `-go-consumer`, `-redemption-worker`,
+  `-ranking`, `-cart` are siblings: add them when the question says "all" / "everything" or names one. Never answer
+  an offer-platform errors question from the siblings alone.
 - **`what`** — the plain-words meaning: `5.4% of ERROR lines · mCache / Dragonfly (Redis :6379) · our client-side deadline
   hit before the call returned · request still served — falls back to the DB · steady vs yesterday (1.2k vs 1.1k)`.
   Say it in the card as `• errors: mCache deadline on uspmap lookups 5% → falls back to DB, steady vs yesterday [observed]`.
