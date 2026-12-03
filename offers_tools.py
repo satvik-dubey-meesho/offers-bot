@@ -479,6 +479,9 @@ def load_dashboards() -> dict:
 
 def _deployable_vars(d: dict, name: str) -> dict:
     g = d["grafana"]
+    name = name.strip()
+    if name.startswith("prd-"):                      # a namespace was passed instead of the deployable name
+        name = name[4:]
     v = dict((g.get("deployables") or {}).get(name) or
              {"namespace": f"prd-{name}", "envoy_cluster": f"prd-{name}_prd-{name}-primary_80", "service": name, "kind": "grpc"})
     v["gke_cluster"] = g.get("gke_cluster", "")

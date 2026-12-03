@@ -22,7 +22,8 @@ grafana:
     offer-platform-internal:   {namespace: prd-offer-platform-internal,   envoy_cluster: prd-offer-platform-internal_prd-offer-platform-internal-primary_80, service: offer-platform-internal, kind: java}
     supplier-optin-go:         {namespace: prd-supplier-optin-go,         envoy_cluster: prd-supplier-optin-go_prd-supplier-optin-go-primary_80, service: supplier-optin-worker, kind: optin}
     supplier-optin-panel:      {namespace: prd-supplier-optin-panel,      envoy_cluster: prd-supplier-optin-panel_prd-supplier-optin-panel-primary_80, service: supplier-optin-panel, kind: optin}
-    supplier-optin-consumer:   {namespace: prd-supplier-optin-consumer,   envoy_cluster: "", service: supplier-optin-consumer, kind: optin}
+    supplier-optin-consumer:   {namespace: prd-supplier-optin-consumer,   envoy_cluster: "", service: supplier-optin-consumer, kind: consumer}
+    supplier-optin-worker:     {namespace: prd-supplier-optin-worker,     envoy_cluster: "", service: supplier-optin-worker, kind: consumer}
   # default link set per deployable kind (keys below)
   defaults:
     grpc: [golang, envoy_grpc, go_grpc]
