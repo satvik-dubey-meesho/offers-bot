@@ -6,7 +6,10 @@ version: 1
 # single          = one Opus session plans, calls the tools and writes (fastest for small questions: 45-85 s measured)
 # planner-reader  = Opus plans and writes; a Sonnet "reader" subagent runs the tool checks and returns compact findings
 #                   (cheaper per tool call; the main context stays small on long escalations)
-pipeline: planner-reader
+# Measured 2026-12-03 (same questions, same laptop): single = 38 s / 39 s / 45 s; planner-reader = 32 s / 50 s / 65 s and
+# 10-30% more cost — the subagent hand-off costs more than Sonnet saves on short questions. Switch to planner-reader for
+# long escalations if the main context gets too big; it is fully wired.
+pipeline: single
 
 persona:
   name: Offers Bot
