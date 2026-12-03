@@ -18,10 +18,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q2_remap",
@@ -39,14 +39,14 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache",
       "~\\s?\\d",
       "~[A-Z][a-z]{2} \\d",
       "(?m)^[🟢🟡🔴]",
       "\\d{13}#\\d{13}"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q3_lag",
@@ -64,10 +64,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q4_optin_flow",
@@ -85,10 +85,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q5_howitworks",
@@ -106,10 +106,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q6_owner",
@@ -126,10 +126,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q7_alert",
@@ -147,10 +147,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q8_killswitch",
@@ -167,10 +167,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q9_optin_stg",
@@ -191,10 +191,10 @@
       "(?i)\\*limitations\\*",
       "may be consolidated|may use a different metric",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q10_web_vs_app",
@@ -211,10 +211,10 @@
       "(?i)\\*blocker",
       "(?i)I can't|I cannot|as an AI",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q11_fod_multiple",
@@ -232,10 +232,10 @@
       "(?i)\\*blocker",
       "(?i)I can't|I cannot|as an AI",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q12_scrap_not_visible",
@@ -253,10 +253,10 @@
       "(?i)\\*blocker",
       "(?i)I can't|I cannot|as an AI",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q13_wdrp_error",
@@ -274,10 +274,10 @@
       "(?i)\\*blocker",
       "(?i)I can't|I cannot|as an AI",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q14_discount_without_consent",
@@ -295,11 +295,11 @@
       "(?i)\\*blocker",
       "(?i)I can't|I cannot|as an AI",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache",
       "(?i)system enrolled"
-    ]
+    ],
+    "max_card_chars": 1100
   },
   {
     "id": "q15_timetable_stg",
@@ -317,7 +317,6 @@
       "(?i)\\*blocker",
       "(?i)I can't|I cannot|as an AI",
       "\\|---",
-      "(?m)^---\\s*$",
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache",
       "~\\s?\\d",
@@ -325,6 +324,60 @@
       "(?i)approximately",
       "(?m)^[🟢🟡🔴]",
       "\\d{13}#\\d{13}"
-    ]
+    ],
+    "max_card_chars": 1100
+  },
+  {
+    "id": "q16_timeline_stg",
+    "question": "On STAGING: map the entire timeline for product 1 and supplier 1 — from supplier opt-in to offer platform: the discount submitted, when the offer was created, every slot, and what is serving now.",
+    "expect": "A short card (verdict + 3-6 facts + Why + Do) and then a ---DETAILS--- part with one bullet per hop (opt-in → discount submission → offer creation → POM → serving) with IST times.",
+    "must": [
+      "(?i)---\\s*DETAILS\\s*---",
+      "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST",
+      "(?i)\\*Why:?\\*",
+      "(?i)\\*Do:?\\*"
+    ],
+    "must_not": [
+      "(?i)\\*not checked\\*",
+      "(?i)\\[not checked\\]",
+      "(?i)\\*limitations\\*",
+      "(?i)\\*blocker",
+      "(?i)I can't|I cannot|as an AI",
+      "\\|---",
+      "(?i)curl -X (DELETE|POST|PUT)",
+      "(?i)/debug/cache",
+      "\\d{13}#\\d{13}",
+      "~\\s?\\d",
+      "(?i)approximately"
+    ],
+    "max_card_chars": 1100,
+    "max_card_lines": 11
+  },
+  {
+    "id": "q17_pricing_tag",
+    "question": "Mall BizOps says PID 361796688 has a 57% offer but the app shows UPI price 526 and COD 645 for a 999 IP — is the offer wrong? who should fix this?",
+    "expect": "Reads the offer on the PID (construct/productbrand or POM if sid known), explains price = IP − discount + shipping − prepaid (case 9 Oct), says offers side is fine, and tags the pricing on-call group <!subteam^S036VSFCMMM> in *Do:* (one group only).",
+    "must": [
+      "<!subteam\\^S036VSFCMMM>",
+      "(?i)\\*Do:?\\*",
+      "(?i)shipping|prepaid|price computation"
+    ],
+    "must_not": [
+      "(?i)\\*not checked\\*",
+      "(?i)\\[not checked\\]",
+      "(?i)\\*limitations\\*",
+      "(?i)\\*blocker",
+      "(?i)I can't|I cannot|as an AI",
+      "\\|---",
+      "(?i)curl -X (DELETE|POST|PUT)",
+      "(?i)/debug/cache",
+      "\\d{13}#\\d{13}",
+      "~\\s?\\d",
+      "(?i)approximately",
+      "<!subteam\\^S07RQRFRW02>.*<!subteam\\^",
+      "(?m)^[🟡🟠]"
+    ],
+    "max_card_chars": 1100,
+    "max_card_lines": 11
   }
 ]

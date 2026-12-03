@@ -169,11 +169,11 @@ def annotate_times(obj, now: float | None = None, depth: int = 0):
             if _SLOT_RX.match(ks):
                 slot_keys.append(ks)
             if isinstance(v, str) and _SLOT_RX.match(v):
-                a, b = _SLOT_RX.match(v).groups(); out[ks + "_ist"] = slot_desc(a, b, now)
+                a, b = _SLOT_RX.match(v).groups(); out[k] = slot_desc(a, b, now)          # replace, nothing raw to quote
             elif isinstance(v, (int, str)) and not isinstance(v, bool) and _is_epoch(v) and any(x in kl for x in _TIMEISH) and "ttl" not in kl:
                 out[ks + "_ist"] = f"{_ist(v)} ({_rel(v, now)})"
             elif isinstance(v, list) and v and all(isinstance(x, str) and _SLOT_RX.match(x) for x in v):
-                out[ks + "_ist"] = [slot_desc(*_SLOT_RX.match(x).groups(), now) for x in v]
+                out[k] = [slot_desc(*_SLOT_RX.match(x).groups(), now) for x in v]
             elif isinstance(v, (int, float, str)) and not isinstance(v, bool) and any(x in kl for x in _DURATIONISH) \
                     and str(v).lstrip("-").replace(".", "", 1).isdigit():
                 out[ks + "_human"] = _human_duration(v, kl)
@@ -302,11 +302,14 @@ class DeclaredClient:
             res = POST_HOOKS[post](res, p)
         return res
 
-    def __getattr__(self, name):            # client.offer_details(id=..., tier=...) keeps working
+    def __getattr__(self, name):            # client.offer_details("id", "db") and client.offer_details(id=..., tier=...) both work
         if name.startswith("_") or name not in self.__dict__.get("tools", {}):
             raise AttributeError(name)
-        async def _m(**kw):
-            return await self.call(name, **kw)
+        order = list((self.tools[name].get("params") or {}).keys())
+        async def _m(*args, **kw):
+            if len(args) > len(order):
+                raise TypeError(f"{name} takes at most {len(order)} positional arguments")
+            return await self.call(name, **dict(zip(order, args)), **kw)
         return _m
 
     def specs(self) -> list[tuple[str, str, dict]]:
@@ -438,6 +441,10 @@ async def pom_snapshot(client: DeclaredClient, product_id: str, supplier_id: str
         disabled = [o for o, s in statuses.items() if str(s.get("service") or s.get("db") or "").upper() == "DISABLED"]
         comparison["why_nothing_valid_now"] = ("all mapped offers are DISABLED" if disabled and len(disabled) == len(ids_order)
                                                else "mapped offers exist but none has a slot covering now, or they are filtered (disabled event/optin/program, zero inventory, FGO/combo construct path)")
+    for x in tiers:
+        per_tier[x].pop("timeslots_epoch", None)
+    for e in events.values():
+        e.pop("modified_time_slots_epoch", None)
     out = {"product_id": pid, "supplier_id": sid, "comparison": comparison, "tiers": per_tier, "offers": det, "events": events,
            "ndp_upcoming": (ndp if not isinstance(ndp, Exception) else {"_error": str(ndp)}),
            "zk_remap_and_killswitches": ((zk.get("data") if isinstance(zk, dict) else zk) if not isinstance(zk, Exception) else {"_error": str(zk)})}

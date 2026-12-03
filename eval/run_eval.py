@@ -27,6 +27,22 @@ async def run_one(q, out_dir, sem):
     with open(path, "w") as f:
         f.write(f"# {q['id']} — {q['question']}\n\n_expect:_ {q.get('expect','')}\n\n_elapsed:_ {dt:.0f}s\n\n---\n\n{ans}\n")
     flags = []
+    card, details = main._split_details(ans)
+    card_lines = [l for l in card.splitlines() if l.strip()]
+    visible = re.sub(r"<[^<>|]+\|([^<>]+)>", r"\1", card)          # Slack shows the label, not the URL
+    if len(visible) > q.get("max_card_chars", 1000):
+        flags.append(f"card too long: {len(visible)} visible chars")
+    if len(card_lines) > q.get("max_card_lines", 11):
+        flags.append(f"card too many lines: {len(card_lines)}")
+    long_bullets = [l for l in card_lines if l.strip().startswith(("•", "-", "–")) and len(l.strip()) > 160]
+    if long_bullets:
+        flags.append(f"{len(long_bullets)} bullet(s) over 160 chars")
+    if re.search(r"(?m)^\*(?!Why|Do|Evidence)[^*\n]{3,40}:?\*\s*$", card):
+        flags.append("sub-heading in card")
+    if re.search(r"[🟡]", card):
+        flags.append("yellow circle used")
+    if re.search(r"🟠", card) and not re.search(r"DEGRADED", card):
+        flags.append("orange without DEGRADED")
     for bad in q.get("must_not", []):
         if re.search(bad, ans, re.I):
             flags.append(f"must_not matched: {bad!r}")

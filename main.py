@@ -206,7 +206,7 @@ def build_options() -> ClaudeAgentOptions:
     os.makedirs(WORK_DIR, exist_ok=True)   # /tmp is wiped on reboot; the CLI refuses a missing cwd
     thinking = {"type": "disabled"} if THINKING_BUDGET <= 0 else {"type": "enabled", "budget_tokens": THINKING_BUDGET}
     skill = _skill_text()
-    prompt = SYSTEM_PROMPT + (f" PERSONA: {PERSONA}" if PERSONA else "")
+    prompt = SYSTEM_PROMPT + (f" PERSONA: {PERSONA}" if PERSONA else "") + " " + CARD_EXAMPLE
     agents = None
     disallowed = ["Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task"]
     if PIPELINE == "planner-reader":
@@ -323,6 +323,129 @@ async def answer(question: str, thread_context: str = "", progress=None) -> str:
     return text or "No grounded answer found. Add a service / API / offer id and re-ask, or post in #offers-tech-only."
 
 
+_DETAILS_RX = re.compile(r"^\s*-{3,}\s*DETAILS\s*-{3,}\s*$", re.M | re.I)
+CARD_MAX_CHARS = int(os.environ.get("OFFERS_BOT_CARD_MAX_CHARS", "1000"))
+CARD_MAX_LINES = int(os.environ.get("OFFERS_BOT_CARD_MAX_LINES", "11"))
+CARD_MAX_BULLETS = int(os.environ.get("OFFERS_BOT_CARD_MAX_BULLETS", "4"))
+BULLET_MAX = int(os.environ.get("OFFERS_BOT_BULLET_MAX_CHARS", "125"))
+TAIL_MAX = int(os.environ.get("OFFERS_BOT_TAIL_MAX_CHARS", "175"))      # *Why:* / *Do:* / verdict lines
+_TAG_RX = re.compile(r"\s*\[(observed|inferred[^\]]*)\]\s*$", re.I)
+_LINK_RX = re.compile(r"<[^<>|]+\|[^<>]+>|`[^`\n]*`")
+
+
+def _clip(line: str, limit: int) -> tuple[str, str]:
+    """Shorten one line at a clause boundary (never inside a link or code span); return (kept, remainder)."""
+    if len(line) <= limit:
+        return line, ""
+    tag = _TAG_RX.search(line)
+    tag_txt = tag.group(0).strip() if tag else ""
+    body = line[:tag.start()] if tag else line
+    protected = [(m.start(), m.end()) for m in _LINK_RX.finditer(body)]
+    def inside(i):
+        return any(a < i < b for a, b in protected)
+    cut = -1
+    for sep in (". ", "; ", " — ", " – ", ", ", " · ", " "):
+        i = body.rfind(sep, 0, limit)
+        while i > 40 and inside(i):
+            i = body.rfind(sep, 0, i)
+        if i > 40:
+            cut = i; break
+    if cut < 0:
+        return line, ""
+    kept = body[:cut].rstrip(" ,;—–·")
+    while kept.count("(") > kept.count(")"):         # never end inside a parenthesis
+        p = kept.rfind("(")
+        if p < 40:
+            break
+        kept = kept[:p].rstrip(" ,;—–·")
+    rest = body[len(kept):].lstrip(" ,;—–·.)")
+    if tag_txt:
+        kept = f"{kept} {tag_txt}"
+    return kept, rest
+
+
+def _shape_card(card: str) -> tuple[str, str]:
+    """Enforce the card contract in code: verdict + ≤5 short bullets + Why/Do/Evidence; the rest becomes Details."""
+    keep, moved, nbul = [], [], 0
+    for l in card.splitlines():
+        s = l.strip()
+        if not s:
+            continue
+        low = s.lower()
+        is_tail = low.startswith(("*why", "*do", "*evidence"))
+        is_clean = low.startswith(("✓ clean", "• ✓ clean", "- ✓ clean"))
+        is_heading = s.startswith("*") and s.rstrip().endswith((":*", "*")) and not is_tail and len(s) < 80 and not s.startswith("*pid") and not s.startswith("*SID")
+        is_bullet = s.startswith(("•", "-", "–")) and not is_tail and not is_clean and not is_heading
+        if not keep and not is_bullet:                       # verdict line
+            k, r = _clip(s, TAIL_MAX)
+            keep.append(k); (moved.append("• " + r) if r else None); continue
+        if is_tail:
+            if low.startswith("*evidence"):
+                keep.append(s); continue
+            k, r = _clip(s, TAIL_MAX)
+            keep.append(k); (moved.append(r) if r else None); continue
+        if is_clean:
+            k, r = _clip(s, BULLET_MAX)
+            keep.append(k); (moved.append("• " + r) if r else None); continue
+        if is_bullet:
+            if nbul >= CARD_MAX_BULLETS:
+                moved.append(s); continue
+            k, r = _clip(s, BULLET_MAX)
+            keep.append(k); nbul += 1; (moved.append("• " + r) if r else None); continue
+        moved.append(s)                                        # stray headings / paragraphs never enter the card
+    return "\n".join(keep).strip(), "\n".join(moved).strip()
+
+
+CARD_EXAMPLE = (
+    "CARD FORMAT (the whole Slack message — copy this size, not more): "
+    "🟢 *offer-platform UP* — 78k rps · 0.00% 5xx · p99 19 ms / "
+    "• RPS 78k/s steady (Envoy, 15 min) [observed] / • 5xx 0.00% (Envoy, 15 min) [observed] / "
+    "• p99 19.3 ms flat (Envoy, 15 min) [observed] / • pods 73/92, HPA scaling in (Ringmaster) [observed] / "
+    "• ✓ clean: 0 k8s warnings, no restarts, DLTs 0 / "
+    "*Why:* traffic at baseline, no errors; pod gap is HPA scaling [inferred, High] / *Do:* nothing / "
+    "*Evidence:* <url|RPS> · <url|p99>. "
+    "Bullets are ONE fact each, under 110 characters; Why and Do are one sentence; anything more goes after a line "
+    "---DETAILS--- (the bot posts it as a second reply). Over-long bullets are cut by the bot at the first clause, so "
+    "put the number first."
+)
+
+
+def _split_details(text: str) -> tuple[str, str]:
+    """The card is the Slack message; everything after ---DETAILS--- becomes a second reply. The card is then shaped:
+    ≤5 bullets clipped at a clause boundary, one-sentence Why/Do; clipped remainders and stray sections join Details."""
+    parts = _DETAILS_RX.split(text, maxsplit=1)
+    card = parts[0].strip()
+    details = parts[1].strip() if len(parts) > 1 else ""
+    shaped, overflow = _shape_card(card)
+    if shaped:
+        card = shaped
+        if overflow:
+            details = (overflow + ("\n\n" + details if details else "")).strip()
+    if False:
+        # The model overran the cap: keep the verdict, the first facts and the Why/Do/Evidence lines; everything else
+        # (extra bullets, stray sections) moves to Details. Never cut inside a line.
+        lines = [l for l in card.splitlines()]
+        keep, moved, nbul = [], [], 0
+        for l in lines:
+            s = l.strip()
+            if not s:
+                keep.append(l); continue
+            is_tail = s.lower().startswith(("*why", "*do", "*evidence", "✓ clean", "• ✓ clean"))
+            is_bullet = s.startswith(("•", "-", "*", "–")) and not is_tail
+            if not keep and not is_bullet:          # verdict line
+                keep.append(l); continue
+            if is_tail:
+                keep.append(l); continue
+            if is_bullet and nbul < CARD_MAX_BULLETS:
+                keep.append(l); nbul += 1; continue
+            moved.append(l)
+        card = "\n".join(keep).strip()
+        extra = "\n".join(moved).strip()
+        if extra:
+            details = (extra + ("\n\n" + details if details else "")).strip()
+    return card, details
+
+
 _PREAMBLE = re.compile(r"^(now i have|here (is|are)|here's|i now have|based on (all )?(the|my) (above|findings|investigation))[^\n]*\n+", re.I)
 
 
@@ -402,7 +525,10 @@ async def _handle(event, say, client):
     ctx = await _thread_context(client, channel, thread, event["ts"]) if event.get("thread_ts") else ""
     t0 = time.time()
     text = await answer(question, ctx, progress=progress)
-    await say(text=to_slack(text), thread_ts=thread)
+    card, details = _split_details(text)
+    await say(text=to_slack(card), thread_ts=thread)
+    if details:
+        await say(text=to_slack("*Details*\n" + details), thread_ts=thread)
     if ack_ts:
         try:
             await client.chat_update(channel=channel, ts=ack_ts, text=f":white_check_mark: answered in {int((time.time() - t0) // 60)} min {int((time.time() - t0) % 60)} s")
