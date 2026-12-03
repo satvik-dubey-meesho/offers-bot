@@ -53,6 +53,8 @@ async def run_one(q, out_dir, sem):
     for good in q.get("must", []):
         if not re.search(good, shown, re.I):
             flags.append(f"must missing: {good!r}")
+    if q.get("must_details") and not details.strip():
+        flags.append("no Details reply (expected a ---DETAILS--- part)")
     for tool in q.get("must_tools", []):                        # the bot must have CALLED these, not just named them
         if not any(re.search(tool, t, re.I) for t in trace):
             flags.append(f"tool not called: {tool!r} (called: {', '.join(trace) or 'none'})")

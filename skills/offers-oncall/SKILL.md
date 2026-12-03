@@ -235,7 +235,9 @@ Rules:
   > 15 min) and the number is on the line. Never 🟡/🟠 for "unsure" or for offer questions. Offer/timetable/product
   questions: no circle — `*pid 498232777 / sid 2883268 — LIVE* — 2026-10-23 00:00 IST → 2026-11-02 23:59 IST (ends in
   2h 10m) · offer `9bfa66fd` · event 1007 BASE` with one of LIVE · UPCOMING (starts <IST>) · ENDED (<IST>) · DISABLED
-  (<who>, <IST>) · NOT MAPPED · FILTERED (<which filter>).
+  (<who>, <IST>) · NOT MAPPED · FILTERED (<which filter>). The slot window in IST is always on the verdict line or in
+  bullet 1 — a FILTERED or ENDED verdict still shows the slot (`FILTERED (combo path) — slot 2026-10-16 00:14 IST →
+  2026-12-09 04:01 IST covers now`); `pom_snapshot` gives it as `slots_covering_now` / `why_nothing_valid_now`.
 - **Facts.** 3–5 bullets, **each ≤ 110 characters: one fact, one number, its source** — `• 5xx 0.00% (Envoy, 15 min)
   [observed]`, not a sentence with commas and clauses. Exact IST. No sub-bullets, no headings, no code fences, no
   "How to check" or any other section: the card is verdict · bullets · Why · Do · Evidence and nothing else. Fold the

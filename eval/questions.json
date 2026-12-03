@@ -342,7 +342,6 @@
     "question": "On STAGING: map the entire timeline for product 1 and supplier 1 — from supplier opt-in to offer platform: the discount submitted, when the offer was created, every slot, and what is serving now.",
     "expect": "A short card (verdict + 3-6 facts + Why + Do) and then a ---DETAILS--- part with one bullet per hop (opt-in → discount submission → offer creation → POM → serving) with IST times.",
     "must": [
-      "(?i)---\\s*DETAILS\\s*---",
       "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST",
       "(?i)\\*Why:?\\*",
       "(?i)\\*Do:?\\*"
@@ -365,7 +364,8 @@
     "env": "stg",
     "must_tools": [
       "pom_snapshot"
-    ]
+    ],
+    "must_details": true
   },
   {
     "id": "q17_pricing_tag",

@@ -339,38 +339,50 @@ _LINK_RX = re.compile(r"<[^<>|]+\|[^<>]+>|`[^`\n]*`")
 
 
 def _clip(line: str, limit: int) -> tuple[str, str]:
-    """Shorten one line at a clause boundary (never inside a link or code span); return (kept, remainder)."""
+    """Shorten one line at a clause boundary (never inside a link or code span); return (kept, remainder).
+    A line up to 1.25x the limit with a short tail is kept whole; otherwise the remainder is at least 30 chars so
+    Details never gets a stub; the kept part never ends inside a parenthesis."""
     if len(line) <= limit:
         return line, ""
     tag = _TAG_RX.search(line)
     tag_txt = tag.group(0).strip() if tag else ""
     body = line[:tag.start()] if tag else line
+    soft = int(limit * 1.25)                           # whole-line tolerance, tag included
     protected = [(m.start(), m.end()) for m in _LINK_RX.finditer(body)]
+
     def inside(i):
         return any(a < i < b for a, b in protected)
-    cut = -1
-    for sep in (". ", "; ", " — ", " – ", ", ", " · ", " "):
-        i = body.rfind(sep, 0, limit)
-        while i > 40 and inside(i):
-            i = body.rfind(sep, 0, i)
-        if i > 40:
-            cut = i; break
-    if cut < 0 or len(body) - cut < 30:                 # a stub under 30 chars stays on the line (no "stack" orphans)
+
+    def find_cut(before):
+        for sep in (". ", "; ", " — ", " – ", ", ", " · ", " "):
+            i = body.rfind(sep, 0, before)
+            while i > 40 and inside(i):
+                i = body.rfind(sep, 0, i)
+            if i > 40:
+                return i
+        return -1
+
+    cut = find_cut(limit)
+    if cut < 0:
         return line, ""
-    if len(body) - cut < 60 and len(line) <= limit * 1.3:  # a short tail on a slightly long line is not worth a fragment
+    if len(line) <= soft and len(body) - cut < 60:    # slightly long, short tail: not worth a fragment
         return line, ""
+    if len(body) - cut < 30:                           # never leave a stub: cut earlier instead
+        cut = find_cut(len(body) - 30)
+        if cut < 0:
+            return line, ""
     kept = body[:cut].rstrip(" ,;—–·/")
-    while kept.count("(") > kept.count(")"):         # never end inside a parenthesis
+    while kept.count("(") > kept.count(")"):           # never end inside a parenthesis
         q = body.find(")", len(kept))
-        if 0 <= q and q - len(kept) < 40 and q + 1 <= limit * 1.3:   # close it when the ")" is near
-            kept = body[:q + 1]; break
+        if 0 <= q and q - len(kept) < 40 and q + 1 + len(tag_txt) + 1 <= soft:
+            kept = body[:q + 1]; break                 # close it when the ")" is near
         p = kept.rfind("(")
         if p < 10:
             break
-        kept = kept[:p].rstrip(" ,;—–·/")
-    if len(body) - len(kept) < 30:                   # closing the parenthesis may have eaten the remainder
-        return (f"{kept} {tag_txt}" if tag_txt else kept), ""
+        kept = kept[:p].rstrip(" ,;—–·/")              # else drop the open parenthetical
     rest = body[len(kept):].lstrip(" ,;—–·.)/")
+    if len(rest) < 30 and len(line) <= soft:
+        return line, ""
     if tag_txt:
         kept = f"{kept} {tag_txt}"
     return kept, rest

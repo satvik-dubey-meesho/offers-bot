@@ -86,6 +86,13 @@ def test_parenthesis_closed_and_no_raw_slots():
     assert "1792089876000" not in card and "2026-10-16 00:14 IST → 2026-12-09 04:01 IST" in card, card
 
 
+def test_kept_bullet_never_exceeds_eval_limit():
+    for n in range(120, 200, 3):
+        line = "• " + ("word " * (n // 5))[:n - 2].rstrip() + " [observed]"
+        k, _ = main._clip(line, main.BULLET_MAX)
+        assert len(k) <= 160, (n, len(k))
+
+
 def test_continuation_labels():
     why = "*Why:* " + "a clause with words, " * 14 + "and the end of it all here [inferred, High]"
     card, details = main._split_details("*pid 1 — LIVE*\n• fact [observed]\n" + why + "\n*Do:* nothing")
