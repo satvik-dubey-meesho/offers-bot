@@ -20,6 +20,17 @@ import time
 from datetime import datetime, timedelta
 
 REMAP_METRIC = "offer_remap_outcome_count_value"
+FATAL_OUTCOMES = {"event_not_found_in_cache"}            # the remap fails → the RPC returns gRPC Internal
+SKIPPED_OUTCOMES = {"event_disabled"}                     # post PR #1560: offers of a disabled event are skipped
+OUTCOME_MEANING = {
+    "event_not_found_in_cache": "FATAL — the remap fails for every POM read touching that event's offers → 'modified slot remap could not resolve every event' → gRPC Internal (13) on FetchUserOffersV3 / FetchOfferIds → GRPC_5XX pages",
+    "event_disabled": "skipped — the remap fix (offer-platform-go PR #1560) skips offers of a DISABLED event; no caller impact, but those offers are still mapped (clean up with a disable upload)",
+    "no_modified_slots_found": "normal — the offer's event has no modified read slots, nothing to remap",
+    "no_modified_slots_in_window": "normal — modified slots exist but none covers the read window",
+    "program_not_found_in_event": "data mismatch — the offer's program id is not in its event's program list (per-program, usually a few per hour; check the program if it grows)",
+}
+SIGNIFICANT_FATAL = 60          # remaps in the window below which a failing event is listed under minor_failures only
+SIGNIFICANT_RATE = 0.1          # /s
 AUDIT_CHANNEL = "event-update-channel"
 
 
@@ -179,6 +190,52 @@ def _walk_series(obj, out: list, depth: int = 0):
             _walk_series(v, out, depth + 1)
 
 
+_SUMMARY_RX = re.compile(r"series\{([^}]*)\}\*\*:\s*(\d+)\s*points?,\s*min=([-\d.eE+]+),\s*max=([-\d.eE+]+),\s*avg=([-\d.eE+]+)")
+
+
+def _parse_summary(obj, out: list, depth: int = 0):
+    """UCL's prometheus_run_query returns a markdown `summary` per series (min/max/avg over the window, `points`)."""
+    if depth > 6:
+        return
+    if isinstance(obj, str):
+        for m in _SUMMARY_RX.finditer(obj):
+            labels = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+            out.append((labels, {"points": int(m.group(2)), "min": float(m.group(3)), "max": float(m.group(4)), "avg": float(m.group(5)), "last": float(m.group(5)) if int(m.group(2)) > 1 else float(m.group(4))}))
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            _parse_summary(v, out, depth + 1)
+    elif isinstance(obj, list):
+        for v in obj:
+            _parse_summary(v, out, depth + 1)
+
+
+_RAW_ROW_RX = re.compile(r"\|\s*(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[^|\s]*)\s*\|\s*([-\d.eE+]+)\s*\|")
+
+
+def _parse_raw_table(obj) -> list[tuple[str, float]]:
+    """UCL's prometheus_fetch_raw returns a markdown table per series: '| 2026-12-03T18:05:00+05:30 | 0.3208 |'."""
+    txt = obj.get("data") if isinstance(obj, dict) else obj
+    if not isinstance(txt, str):
+        txt = json.dumps(obj, default=str)
+    rows = []
+    for ts, v in _RAW_ROW_RX.findall(txt):
+        n = _num(v)
+        if n is not None:
+            rows.append((ts, n))
+    return rows
+
+
+async def _since_and_now(S, ns: str, eid: str, start_s: str, end_s: str, span: int) -> dict:
+    """First non-zero and last value of the event's fatal-remap rate over the window (fetch_raw, one series)."""
+    q = f'sum(rate({REMAP_METRIC}{{kubernetes_namespace="{ns}", outcome="event_not_found_in_cache", event_id="{eid}"}}[5m]))'
+    step = 60 if span <= 3600 else 300 if span <= 4 * 3600 else 600
+    r = await S.call("ucl", "prometheus_fetch_raw", {"query": q, "start": start_s, "end": end_s, "step": step})
+    rows = _parse_raw_table(r) if not (isinstance(r, dict) and r.get("error")) else []
+    nz = [ts for ts, v in rows if v > 0]
+    return {"first_failure_ist": (nz[0][:16].replace("T", " ") + " IST") if nz else "", "rate_now_per_s": round(rows[-1][1], 3) if rows else None,
+            "points": len(rows), "step_s": step}
+
+
 def _num(v):
     try:
         return float(v)
@@ -220,40 +277,75 @@ async def remap_failures(client, deployable: str = "offer-platform", minutes: in
         tot, rate = await asyncio.gather(
             S.call("ucl", "prometheus_run_query", {"query": q_total, "start": end_s, "end": end_s, "step": 60}),
             S.call("ucl", "prometheus_run_query", {"query": q_rate, "start": start_s, "end": end_s, "step": 60}))
+        per_event = _collect_events(tot, rate, span)
+        failing_ids = [e["event_id"] for e in sorted(per_event.values(), key=lambda e: -(e["fatal"] or 0))
+                       if (e["fatal"] or 0) >= SIGNIFICANT_FATAL / 4 and e["event_id"] not in ("?", "")][:3]
+        extra = await asyncio.gather(*[_since_and_now(S, ns, eid, start_s, end_s, span) for eid in failing_ids]) if failing_ids else []
+    for eid, x in zip(failing_ids, extra):
+        per_event[eid].update({k: v for k, v in x.items() if v not in (None, "")})
     if tot.get("error") and rate.get("error"):
         return {"deployable": deployable, "namespace": ns, "error": tot["error"], "query": q_rate,
                 "fix": "run mcp__ucl__prometheus_run_query with `query` directly"}
+    ot = _ot()
+    real = {k: v for k, v in per_event.items() if k not in ("?", "")}
+    unlabelled = per_event.get("?") or per_event.get("")
+    def significant(e):
+        return (e["fatal"] or 0) >= SIGNIFICANT_FATAL or (e.get("rate_peak_per_s") or 0) >= SIGNIFICANT_RATE
+    failing = sorted([e for e in real.values() if (e["fatal"] or 0) > 0 and significant(e)], key=lambda e: -(e["fatal"] or 0))
+    minor = sorted([{"event_id": e["event_id"], "fatal": e["fatal"]} for e in real.values() if 0 < (e["fatal"] or 0) and not significant(e)], key=lambda e: -e["fatal"])
+    disabled_ref = sorted([e for e in real.values() if (e["skipped_disabled"] or 0) > 0 and not (e["fatal"] or 0) > 0], key=lambda e: -(e["skipped_disabled"] or 0))
+    out = {"deployable": deployable, "namespace": ns, "window_ist": f"{ot._ist(int(frm * 1000))} → {ot._ist(int(to * 1000))}",
+           "failing_events": failing, "minor_failures": minor, "disabled_but_referenced": disabled_ref,
+           "other_outcomes": (unlabelled or {}).get("outcomes") or {}, "all_events_seen": sorted(real.keys()), "query": q_rate,
+           "explore_url": rate.get("explore_url") or tot.get("explore_url") or "",
+           "outcomes_meaning": {k: v for k, v in OUTCOME_MEANING.items() if k in FATAL_OUTCOMES | SKIPPED_OUTCOMES or any(k in e["outcomes"] for e in per_event.values())},
+           "read": ("failing_events = events whose offers FAIL serving in the window (fatal count, avg/peak/now rate, first_failure_ist = since when) — "
+                    "the finding; minor_failures = a handful of remaps, background; disabled_but_referenced = disabled events still referenced by mapped "
+                    "offers, skipped by the fix (no caller impact); other_outcomes = per-outcome totals without an event id (normal remap bookkeeping). "
+                    "Call event_snapshot(event_id) for a failing event, then kibana_errors(query='\"could not resolve every event\"') for the lines.")}
+    if not per_event:
+        out["note"] = "no series in this window (metric absent or the window is quiet)"
+        out["raw"] = json.dumps({"total": tot, "rate": rate}, default=str)[:1500]
+    return out
+
+
+def _collect_events(tot, rate, span: int) -> dict:
+    """Per-event outcome counts (instant `increase` query) and fatal-rate stats (range query) from UCL's results."""
     rows_t, rows_r = [], []
     _walk_series(tot, rows_t); _walk_series(rate, rows_r)
+    if not rows_t:
+        _parse_summary(tot, rows_t)
+    if not rows_r:
+        _parse_summary(rate, rows_r)
+
+    def blank(eid):
+        return {"event_id": eid, "outcomes": {}, "fatal": 0.0, "skipped_disabled": 0.0, "first_failure_ist": "", "rate_avg_per_s": None, "rate_peak_per_s": None, "rate_now_per_s": None}
     per_event: dict[str, dict] = {}
     for labels, row in rows_t:
         eid = str(labels.get("event_id") or labels.get("eventId") or "?"); oc = str(labels.get("outcome") or "?")
         last, mx, _, _ = _series_stats(row)
-        e = per_event.setdefault(eid, {"event_id": eid, "outcomes": {}, "not_found": 0.0, "first_failure_ist": "", "rate_now_per_s": None, "rate_peak_per_s": None})
-        e["outcomes"][oc] = round(last or 0.0, 1)
-        if "not_found" in oc or "missing" in oc or "unresolved" in oc:
-            e["not_found"] += last or 0.0
+        n = round(max(last or 0.0, mx or 0.0), 1)
+        if n <= 0:
+            continue
+        e = per_event.setdefault(eid, blank(eid))
+        e["outcomes"][oc] = n
+        if oc in FATAL_OUTCOMES:
+            e["fatal"] += n
+        elif oc in SKIPPED_OUTCOMES:
+            e["skipped_disabled"] += n
     for labels, row in rows_r:
         eid = str(labels.get("event_id") or labels.get("eventId") or "?")
         last, mx, first_nz, _ = _series_stats(row)
-        e = per_event.setdefault(eid, {"event_id": eid, "outcomes": {}, "not_found": 0.0, "first_failure_ist": "", "rate_now_per_s": None, "rate_peak_per_s": None})
-        e["rate_now_per_s"] = round(last, 3) if last is not None else None
+        if (mx or 0) <= 0:
+            continue
+        e = per_event.setdefault(eid, blank(eid))
+        e["rate_avg_per_s"] = round(float(row.get("avg")), 3) if row.get("avg") is not None else (round(last, 3) if last is not None else None)
         e["rate_peak_per_s"] = round(mx, 3) if mx is not None else None
         if first_nz:
-            e["first_failure_ist"] = ot._ist(int(first_nz * 1000))
-        if (mx or 0) > 0 and e["not_found"] == 0:
-            e["not_found"] = round((mx or 0) * span, 0)
-    failing = sorted([e for e in per_event.values() if (e["not_found"] or 0) > 0 or (e["rate_peak_per_s"] or 0) > 0], key=lambda e: -(e["not_found"] or 0))
-    out = {"deployable": deployable, "namespace": ns, "window_ist": f"{ot._ist(int(frm * 1000))} → {ot._ist(int(to * 1000))}",
-           "failing_events": failing, "all_events_seen": sorted(per_event.keys()), "query": q_rate,
-           "explore_url": rate.get("explore_url") or tot.get("explore_url") or "",
-           "read": ("failing_events[*].event_id = the event offer-platform cannot resolve; its mapped offers fail the modified-slot remap → "
-                    "'modified slot remap could not resolve every event' → gRPC Internal on FetchUserOffersV3 / FetchOfferIds. "
-                    "Call event_snapshot(event_id) for that event, then kibana_errors(query='\"could not resolve every event\"') for the lines.")}
-    if not rows_t and not rows_r:
-        out["note"] = "no series in this window (metric absent or the window is quiet)"
-        out["raw"] = json.dumps({"total": tot, "rate": rate}, default=str)[:1500]
-    return out
+            e["first_failure_ist"] = _ot()._ist(int(first_nz * 1000))
+        if e["fatal"] == 0:
+            e["fatal"] = round((e["rate_avg_per_s"] or mx or 0) * span, 0)
+    return per_event
 
 
 # ------------------------------------------------------------------ event snapshot (offers debug endpoints + the above)
@@ -264,8 +356,9 @@ def _find_id(obj, eid: str) -> bool:
 
 def _summ_byid(byid, eid: str) -> dict:
     """What events(mode=byid) says, tolerant of its shape (legacy / go / cached copies)."""
-    txt = json.dumps(byid, default=str) if not isinstance(byid, str) else byid
-    present = bool(txt.strip()) and txt.strip() not in ("{}", "null", "[]") and not (isinstance(byid, dict) and byid.get("_error"))
+    body = byid.get("data") if isinstance(byid, dict) and "data" in byid else byid
+    txt = json.dumps(body, default=str) if not isinstance(body, str) else body
+    present = bool(txt.strip()) and txt.strip() not in ("{}", "null", "[]", '""') and not (isinstance(byid, dict) and byid.get("_error"))
     def grab(key):
         m = re.search(rf'"{key}"\s*:\s*("?)([^",}}\]]*)\1', txt)
         return m.group(2) if m else None
@@ -273,11 +366,11 @@ def _summ_byid(byid, eid: str) -> dict:
     return {"present_in_offer_platform": present, "is_valid": grab("is_valid") or grab("isValid") or grab("valid"),
             "disabled": grab("disabled") or grab("is_disabled") or grab("isDisabled"), "status": grab("status"),
             "programs_seen": programs, "name": grab("name") or grab("event_name") or "",
-            "copies": [k for k in (byid.keys() if isinstance(byid, dict) else [])][:8],
+            "copies": [k for k in (body.keys() if isinstance(body, dict) else [])][:8],
             "error": byid.get("_error") if isinstance(byid, dict) else None}
 
 
-async def event_snapshot(client, event_id: str, minutes: int = 60) -> dict:
+async def event_snapshot(client, event_id: str, minutes: int = 60, from_ist: str = "", to_ist: str = "") -> dict:
     """ONE call for an event id: how offer-platform sees it, the ZK remap keys, the admin-panel audit trail, the remap
     failures it causes right now, and a verdict (RESOLVABLE / DISABLED-BUT-REFERENCED / NOT SERVABLE)."""
     ot = _ot()
@@ -290,8 +383,9 @@ async def event_snapshot(client, event_id: str, minutes: int = 60) -> dict:
     byid, active, fetch, zk, audit, remap, remap_rk = await asyncio.gather(
         safe(client.call("events", mode="byid", id=eid)), safe(client.call("events", mode="active")), safe(client.call("events", mode="fetch")),
         safe(client.call("zk_config", grep=f"{eid}|dateRemapping|modifiedOfferReadSlots|disabledEvent|disabled_event|skipDisabled")),
-        safe(event_audit(None, eid, 7)), safe(remap_failures(None, "offer-platform", int(minutes or 60))),
-        safe(remap_failures(None, "offer-platform-ranking", int(minutes or 60))))
+        safe(event_audit(None, eid, 7)), safe(remap_failures(None, "offer-platform", int(minutes or 60), from_ist, to_ist)),
+        safe(remap_failures(None, "offer-platform-ranking", int(minutes or 60), from_ist, to_ist)))
+    win_txt = (remap.get("window_ist") if isinstance(remap, dict) else "") or f"last {minutes} min"
     bi = _summ_byid(byid, eid)
     in_active = _find_id(active, eid) if not (isinstance(active, dict) and active.get("_error")) else None
     in_fetch = _find_id(fetch, eid) if not (isinstance(fetch, dict) and fetch.get("_error")) else None
@@ -299,24 +393,38 @@ async def event_snapshot(client, event_id: str, minutes: int = 60) -> dict:
         byid_times = ot.annotate_times(byid)
     except Exception:
         byid_times = byid
-    fails = []
+    fails, skipped = [], []
     for r in (remap, remap_rk):
-        for e in (r.get("failing_events") or []) if isinstance(r, dict) else []:
+        if not isinstance(r, dict):
+            continue
+        for e in (r.get("failing_events") or []):
             if e.get("event_id") == eid:
                 fails.append({"deployable": r.get("deployable"), **e})
+        for e in (r.get("disabled_but_referenced") or []):
+            if e.get("event_id") == eid:
+                skipped.append({"deployable": r.get("deployable"), **e})
     disabled_audit = isinstance(audit, dict) and audit.get("disabled")
     # ---- verdict
     if fails:
-        tot = sum(f.get("not_found") or 0 for f in fails)
+        tot = sum(f.get("fatal") or 0 for f in fails)
         since = next((f.get("first_failure_ist") for f in fails if f.get("first_failure_ist")), "")
+        peak = max((f.get("rate_peak_per_s") or 0) for f in fails)
         verdict = (f"event {eid} UNRESOLVABLE while serving — mapped offers still reference it but offer-platform cannot resolve it "
-                   f"({int(tot)} event_not_found_in_cache remaps in {minutes} min on {', '.join(sorted({f['deployable'] for f in fails}))}"
+                   f"({int(tot)} event_not_found_in_cache remaps in {win_txt}, peak {peak}/s, on {', '.join(sorted({f['deployable'] for f in fails}))}"
                    f"{', since ' + since if since else ''}) → modified-slot remap fails → FetchUserOffersV3 / FetchOfferIds return gRPC Internal (code 13)")
         if disabled_audit:
             verdict += f"; cause: the event was DISABLED {audit.get('disabled_at_ist')} by {audit.get('disabled_by')} AFTER offers were mapped to it"
         state = "UNRESOLVABLE_REFERENCED"
+    elif skipped:
+        tot = sum(f.get("skipped_disabled") or 0 for f in skipped)
+        verdict = (f"event {eid} DISABLED but still referenced — {int(tot)} remaps in {win_txt} on {', '.join(sorted({f['deployable'] for f in skipped}))} "
+                   f"hit offers of this disabled event and were SKIPPED by the remap fix (outcome event_disabled): no caller impact now; the offers are still mapped "
+                   f"(clean up with a disable upload)")
+        if disabled_audit:
+            verdict += f"; disabled {audit.get('disabled_at_ist')} by {audit.get('disabled_by')}"
+        state = "DISABLED_REFERENCED"
     elif disabled_audit:
-        verdict = f"event {eid} DISABLED {audit.get('disabled_at_ist')} by {audit.get('disabled_by')} — no remap failures in the last {minutes} min (no live offers reference it, or the remap now skips disabled events)"
+        verdict = f"event {eid} DISABLED {audit.get('disabled_at_ist')} by {audit.get('disabled_by')} — no remap activity in {win_txt} (no live offers reference it)"
         state = "DISABLED"
     elif bi["present_in_offer_platform"] and (in_active or in_fetch) and bi["programs_seen"]:
         verdict = f"event {eid} RESOLVABLE — in offer-platform cache, in the active events, {bi['programs_seen']} program(s); no remap failures in the last {minutes} min"
@@ -330,8 +438,9 @@ async def event_snapshot(client, event_id: str, minutes: int = 60) -> dict:
     return {"event_id": eid, "state": state, "verdict": verdict,
             "offer_platform_view": {**bi, "in_active_events": in_active, "in_fetch_from_event_service": in_fetch},
             "events_byid": ot._bounded(byid_times)[:3500] if not isinstance(byid_times, str) else byid_times[:3500],
-            "zk_remap_keys": zk, "audit": audit, "remap_failures": fails or [{"note": f"no remap failures for event {eid} in the last {minutes} min on offer-platform / ranking"}],
-            "read": ("verdict + audit.summary are the answer's first two bullets; remap_failures[*] gives the count/since for the card; "
+            "zk_remap_keys": zk, "audit": audit, "remap_failures": fails or skipped or [{"note": f"no remap failures for event {eid} in {win_txt} on offer-platform / ranking"}],
+            "read": ("verdict + audit.summary are the answer's first two bullets; remap_failures[*] gives the count / rate / since for the card; "
+                     "for a PAST incident pass from_ist/to_ist (IST) — the verdict is then about that window; "
                      "then kibana_errors(deployable='offer-platform', query='\"could not resolve every event\"') for the lines and a pid/sid, "
                      "pom_snapshot(pid, sid) to show the offers that still reference the event, and #offers-infra-alerts for the GRPC_5XX alerts. "
                      "Known case E1 (3 Dec 2026, event 1020) in references/known-cases.md has the fix and the Do line.")}

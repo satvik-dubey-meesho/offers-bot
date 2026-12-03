@@ -262,10 +262,20 @@ class _FakeProm:
     async def __aexit__(self, *a): return False
     async def call(self, server, tool, args):
         q = args["query"]
+        if tool == "prometheus_fetch_raw":
+            assert 'event_id="1020"' in q and args["step"] in (60, 300, 600), args
+            return {"series_count": 1, "step": args["step"], "data": "\n### series\n| Timestamp | Value |\n|---|---|\n| 2026-12-03T17:55:00+05:30 | 0.0000 |\n| 2026-12-03T18:00:00+05:30 | 0.0000 |\n| 2026-12-03T18:05:00+05:30 | 0.3208 |\n| 2026-12-03T18:10:00+05:30 | 0.6756 |\n| 2026-12-03T19:00:00+05:30 | 2.3600 |"}
         if "increase(" in q:
-            return {"result": [{"metric": {"event_id": "1020", "outcome": "event_not_found_in_cache"}, "value": [1796306000, "5135"]},
-                               {"metric": {"event_id": "1016", "outcome": "success"}, "value": [1796306000, "88000"]}], "explore_url": "https://grafana-prd.meeshogcp.in/explore?x"}
-        return {"series": [{"labels": {"event_id": "1020"}, "values": [[1796300100, "0"], [1796300400, "0.4"], [1796306000, "1.2"]]}]}
+            return {"org": "meesho", "explore_url": "https://grafana-prd.meeshogcp.in/explore?x", "series_count": 3, "step": 60,
+                    "summary": "- **series{event_id=\"1020\", outcome=\"event_not_found_in_cache\"}**: 1 points, min=5135.0000, max=5135.0000, avg=5135.0000\n"
+                               "- **series{event_id=\"1020\", outcome=\"event_disabled\"}**: 1 points, min=0.0000, max=0.0000, avg=0.0000\n"
+                               "- **series{event_id=\"1016\", outcome=\"success\"}**: 1 points, min=88000.0000, max=88000.0000, avg=88000.0000\n"
+                               "- **series{event_id=\"419\", outcome=\"event_not_found_in_cache\"}**: 1 points, min=0.0000, max=0.0000, avg=0.0000\n"
+                               "- **series{event_id=\"469\", outcome=\"event_not_found_in_cache\"}**: 1 points, min=9.0000, max=9.0000, avg=9.0000\n"
+                               "- **series{outcome=\"no_modified_slots_found\"}**: 1 points, min=68831449.0000, max=68831449.0000, avg=68831449.0000\n"
+                               "- **series{outcome=\"program_not_found_in_event\"}**: 1 points, min=1001.0000, max=1001.0000, avg=1001.0000"}
+        return {"org": "meesho", "series_count": 2, "step": 60,
+                "summary": "- **series{event_id=\"1020\"}**: 30 points, min=0.0000, max=1.2000, avg=0.8000\n- **series{event_id=\"419\"}**: 30 points, min=0.0000, max=0.0000, avg=0.0000"}
 
 
 def test_remap_failures_by_event():
@@ -276,9 +286,12 @@ def test_remap_failures_by_event():
     finally:
         log_tools._Sessions = real
     f = r["failing_events"]
-    assert len(f) == 1 and f[0]["event_id"] == "1020" and f[0]["not_found"] == 5135 and f[0]["rate_now_per_s"] == 1.2 and f[0]["rate_peak_per_s"] == 1.2, f
-    assert f[0]["first_failure_ist"].startswith("2026-12-03 17:5"), f[0]
-    assert r["all_events_seen"] == ["1016", "1020"] and r["explore_url"].startswith("https://grafana") and 'kubernetes_namespace="prd-offer-platform"' in r["query"]
+    assert len(f) == 1 and f[0]["event_id"] == "1020" and f[0]["fatal"] == 5135 and f[0]["rate_avg_per_s"] == 0.8 and f[0]["rate_peak_per_s"] == 1.2, f
+    assert f[0]["outcomes"] == {"event_not_found_in_cache": 5135.0} and r["disabled_but_referenced"] == [], f[0]
+    assert f[0]["first_failure_ist"] == "2026-12-03 18:05 IST" and f[0]["rate_now_per_s"] == 2.36, f[0]
+    assert r["all_events_seen"] == ["1016", "1020", "469"] and r["explore_url"].startswith("https://grafana") and 'kubernetes_namespace="prd-offer-platform"' in r["query"]
+    assert r["minor_failures"] == [{"event_id": "469", "fatal": 9.0}] and r["other_outcomes"]["program_not_found_in_event"] == 1001.0 and "no_modified_slots_found" in r["outcomes_meaning"], r
+    assert "event_disabled" in r["outcomes_meaning"] and "1560" in r["outcomes_meaning"]["event_disabled"]
 
 
 class _FakeOffers:
@@ -298,8 +311,8 @@ def test_event_snapshot_verdict():
         return {"disabled": True, "disabled_at_ist": "2026-12-03 17:55 IST", "disabled_by": "om.maind", "summary": "created … · EVENT DISABLED 2026-12-03 17:55 IST by om.maind"}
     async def fake_remap(client, deployable="offer-platform", minutes=30, from_ist="", to_ist=""):
         if deployable == "offer-platform":
-            return {"deployable": deployable, "failing_events": [{"event_id": "1020", "not_found": 5135, "first_failure_ist": "2026-12-03 17:58 IST", "rate_now_per_s": 1.2}]}
-        return {"deployable": deployable, "failing_events": []}
+            return {"deployable": deployable, "window_ist": "2026-12-03 18:40 IST → 2026-12-03 19:00 IST", "failing_events": [{"event_id": "1020", "fatal": 5135, "first_failure_ist": "2026-12-03 17:58 IST", "rate_peak_per_s": 1.2}], "disabled_but_referenced": []}
+        return {"deployable": deployable, "failing_events": [], "disabled_but_referenced": []}
     event_tools.event_audit, event_tools.remap_failures = fake_audit, fake_remap
     try:
         r = asyncio.run(event_tools.event_snapshot(_FakeOffers(), "1020", 60))
@@ -307,11 +320,20 @@ def test_event_snapshot_verdict():
         event_tools.event_audit, event_tools.remap_failures = real_a, real_r
     assert r["state"] == "UNRESOLVABLE_REFERENCED", r["verdict"]
     v = r["verdict"]
-    assert "5135 event_not_found_in_cache" in v and "since 2026-12-03 17:58 IST" in v and "DISABLED 2026-12-03 17:55 IST by om.maind" in v and "gRPC Internal" in v, v
+    assert "5135 event_not_found_in_cache" in v and "since 2026-12-03 17:58 IST" in v and "peak 1.2/s" in v and "DISABLED 2026-12-03 17:55 IST by om.maind" in v and "gRPC Internal" in v, v
+    # after the fix: the event is disabled and still referenced, remaps are skipped → DISABLED_REFERENCED, no caller impact
+    async def skip_remap(client, deployable="offer-platform", minutes=30, from_ist="", to_ist=""):
+        return {"deployable": deployable, "window_ist": "last 60 min", "failing_events": [], "disabled_but_referenced": ([{"event_id": "1020", "skipped_disabled": 3855}] if deployable == "offer-platform" else [])}
+    event_tools.event_audit, event_tools.remap_failures = fake_audit, skip_remap
+    try:
+        r2 = asyncio.run(event_tools.event_snapshot(_FakeOffers(), "1020", 60))
+    finally:
+        event_tools.event_audit, event_tools.remap_failures = real_a, real_r
+    assert r2["state"] == "DISABLED_REFERENCED" and "3855 remaps" in r2["verdict"] and "no caller impact" in r2["verdict"] and "by om.maind" in r2["verdict"], r2["verdict"]
     assert r["offer_platform_view"]["present_in_offer_platform"] and r["offer_platform_view"]["in_active_events"] is False and r["remap_failures"][0]["deployable"] == "offer-platform"
     # resolvable case: no failures, no disable, in active list with programs
     async def ok_audit(client, eid, days=7): return {"disabled": False, "summary": "no admin-panel changes"}
-    async def ok_remap(client, deployable="offer-platform", minutes=30, from_ist="", to_ist=""): return {"deployable": deployable, "failing_events": []}
+    async def ok_remap(client, deployable="offer-platform", minutes=30, from_ist="", to_ist=""): return {"deployable": deployable, "failing_events": [], "disabled_but_referenced": []}
     class _Ok(_FakeOffers):
         async def call(self, tool, **kw):
             if tool == "events" and kw.get("mode") == "byid":
@@ -325,6 +347,19 @@ def test_event_snapshot_verdict():
     finally:
         event_tools.event_audit, event_tools.remap_failures = real_a, real_r
     assert r["state"] == "RESOLVABLE", r["verdict"]
+    class _Empty(_FakeOffers):
+        async def call(self, tool, **kw):
+            if tool == "events" and kw.get("mode") == "byid":
+                return {"url": "http://x/debug/code/events/1020", "params": None, "data": {}}
+            if tool == "events":
+                return {"events": [{"id": 1016}]}
+            return {}
+    event_tools.event_audit, event_tools.remap_failures = ok_audit, ok_remap
+    try:
+        r = asyncio.run(event_tools.event_snapshot(_Empty(), "1020", 60))
+    finally:
+        event_tools.event_audit, event_tools.remap_failures = real_a, real_r
+    assert r["state"] == "UNKNOWN" and not r["offer_platform_view"]["present_in_offer_platform"], r["verdict"]
 
 
 if __name__ == "__main__":

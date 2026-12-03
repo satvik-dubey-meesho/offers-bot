@@ -162,13 +162,15 @@ services:
           serving", "did the event change cause the 5xx"). ONE call: how offer-platform sees the event (byid copies,
           in the active events?, programs), the ZK remap keys, the admin-panel audit trail from #event-update-channel
           (created / programs added / edited / DISABLED — by whom, when IST), the remap failures the event causes right
-          now (offer_remap_outcome_count_value event_not_found_in_cache by event_id on offer-platform + ranking, count
-          and since-when) and a verdict: RESOLVABLE / UNRESOLVABLE_REFERENCED (mapped offers still point at an event
+          now (offer_remap_outcome_count_value by event_id on offer-platform + ranking: event_not_found_in_cache = FATAL,
+          event_disabled = skipped by the fix) and a verdict — pass from_ist / to_ist (IST) for a past incident: RESOLVABLE / UNRESOLVABLE_REFERENCED (mapped offers still point at an event
           offer-platform cannot resolve → gRPC Internal on FetchUserOffersV3) / DISABLED / NOT_SERVABLE / UNKNOWN.
         composite: event_snapshot
         params:
           event_id: {type: token, required: true}
           minutes: {type: int, default: "60"}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
       zk_config:
         description: >-
           offer-platform-go's dynamic (ZooKeeper) config. Default grep keeps kill switches, event/remap/slot,
