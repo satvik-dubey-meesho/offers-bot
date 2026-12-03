@@ -68,6 +68,30 @@ def test_short_tail_on_slightly_long_line_is_kept():
     assert r == "" and k == do, (k, r)
 
 
+def test_clean_variants_and_no_emails():
+    body = ("*pid 1 — LIVE*\n• fact A [observed]\n• ✓ offer side clean: nothing else mapped\n"
+            "• uploaded by <mailto:parkavi.c@meesho.com|parkavi.c@meesho.com> via client 50000\n*Do:* nothing")
+    card, details = main._split_details(body)
+    assert "✓ offer side clean" in card and "mailto" not in card + details and "@meesho.com" not in card + details, card
+    assert "`parkavi.c`" in card
+    assert main._no_emails("created by `admin@meesho.com` at") == "created by `admin` at"
+
+
+def test_parenthesis_closed_and_no_raw_slots():
+    b = "• SID 159758 is in known case A3 (5 Oct 2026, same SID): bulk discount upload fails because a uniform % violates PRP > WDRP for some PIDs [observed]"
+    k, r = main._clip(b, main.BULLET_MAX)
+    assert k.count("(") == k.count(")"), k
+    assert not r or len(r) >= 30, r
+    card, details = main._split_details("*pid 1 — LIVE*\n• slot `1792089876000#1796769076000` covers now [observed]\n*Do:* nothing")
+    assert "1792089876000" not in card and "2026-10-16 00:14 IST → 2026-12-09 04:01 IST" in card, card
+
+
+def test_continuation_labels():
+    why = "*Why:* " + "a clause with words, " * 14 + "and the end of it all here [inferred, High]"
+    card, details = main._split_details("*pid 1 — LIVE*\n• fact [observed]\n" + why + "\n*Do:* nothing")
+    assert details.startswith("• *Why, cont.:*"), details
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

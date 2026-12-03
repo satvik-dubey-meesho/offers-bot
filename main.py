@@ -239,7 +239,8 @@ def build_options() -> ClaudeAgentOptions:
     )
 
 
-async def answer(question: str, thread_context: str = "", progress=None) -> str:
+async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None) -> str:
+    """trace, when given, collects the names of the tools the model called (the eval checks it)."""
     """One Slack question == one agent session.
 
     ClaudeSDKClient (not query()) because can_use_tool needs the bidirectional control
@@ -283,6 +284,8 @@ async def answer(question: str, thread_context: str = "", progress=None) -> str:
                         for b in msg.content:
                             if type(b).__name__ == "ToolUseBlock":
                                 n_tools += 1
+                                if trace is not None:
+                                    trace.append(getattr(b, "name", "?"))
                                 try:
                                     arg = json.dumps(getattr(b, "input", {}), ensure_ascii=False)[:160]
                                 except Exception:
@@ -356,13 +359,18 @@ def _clip(line: str, limit: int) -> tuple[str, str]:
         return line, ""
     if len(body) - cut < 60 and len(line) <= limit * 1.3:  # a short tail on a slightly long line is not worth a fragment
         return line, ""
-    kept = body[:cut].rstrip(" ,;—–·")
+    kept = body[:cut].rstrip(" ,;—–·/")
     while kept.count("(") > kept.count(")"):         # never end inside a parenthesis
+        q = body.find(")", len(kept))
+        if 0 <= q and q - len(kept) < 40 and q + 1 <= limit * 1.3:   # close it when the ")" is near
+            kept = body[:q + 1]; break
         p = kept.rfind("(")
-        if p < 40:
+        if p < 10:
             break
-        kept = kept[:p].rstrip(" ,;—–·")
-    rest = body[len(kept):].lstrip(" ,;—–·.)")
+        kept = kept[:p].rstrip(" ,;—–·/")
+    if len(body) - len(kept) < 30:                   # closing the parenthesis may have eaten the remainder
+        return (f"{kept} {tag_txt}" if tag_txt else kept), ""
+    rest = body[len(kept):].lstrip(" ,;—–·.)/")
     if tag_txt:
         kept = f"{kept} {tag_txt}"
     return kept, rest
@@ -397,7 +405,7 @@ def _shape_card(card: str) -> tuple[str, str]:
     for s in lines:
         low = s.lower()
         is_tail = low.startswith(_TAIL_START)
-        is_clean = low.startswith(("✓ clean", "• ✓ clean", "- ✓ clean"))
+        is_clean = low.lstrip("•-– ").startswith("✓")              # "✓ clean: …" or "✓ offer side clean …"
         is_heading = _is_heading(s)
         is_bullet = s.startswith(("•", "-", "–")) and not is_tail and not is_clean and not is_heading
         if is_tail:
@@ -408,7 +416,7 @@ def _shape_card(card: str) -> tuple[str, str]:
             moved.append(s); continue                          # a "How to check" list belongs with its heading
         if not keep and not is_bullet:                       # verdict line
             k, r = _clip(s, TAIL_MAX)
-            keep.append(k); (moved.append("• " + r) if r else None); continue
+            keep.append(k); (moved.append("• (verdict, cont.) " + r) if r else None); continue
         if is_tail:
             if low.startswith("*evidence"):
                 keep.append(s); continue
@@ -420,15 +428,16 @@ def _shape_card(card: str) -> tuple[str, str]:
                     k, r = routed, k[len(label):].strip()
                 else:
                     k = f"{k} — {_MENTION_RX.search(r).group(0)}"
-            keep.append(k); (moved.append(r) if r else None); continue
+            lab = s.split(" ", 1)[0].strip("*:")                               # Why / Do
+            keep.append(k); (moved.append(f"• *{lab}, cont.:* {r}") if r else None); continue
         if is_clean:
             k, r = _clip(s, BULLET_MAX)
-            keep.append(k); (moved.append("• " + r) if r else None); continue
+            keep.append(k); (moved.append("• (cont.) " + r) if r else None); continue
         if is_bullet:
             if nbul >= CARD_MAX_BULLETS:
                 moved.append(s); continue
             k, r = _clip(s, BULLET_MAX)
-            keep.append(k); nbul += 1; (moved.append("• " + r) if r else None); continue
+            keep.append(k); nbul += 1; (moved.append("• (cont.) " + r) if r else None); continue
         moved.append(s)                                        # stray headings / paragraphs never enter the card
     return "\n".join(keep).strip(), "\n".join(moved).strip()
 
@@ -449,9 +458,26 @@ CARD_EXAMPLE = (
 )
 
 
+_MAILTO_RX = re.compile(r"`?(?:<mailto:([^|>@]+)@[^|>]+\|[^>]+>|\b([a-z0-9._-]+)@meesho\.com\b)`?", re.I)
+
+
+def _no_emails(text: str) -> str:
+    """Slack auto-links e-mails; the answer names people by handle instead (uploader `parkavi.chidambaranathan`)."""
+    return _MAILTO_RX.sub(lambda m: f"`{m.group(1) or m.group(2)}`", text)
+
+
+_SLOT_PAIR_RX = re.compile(r"`?(\d{13})#(\d{13})`?")
+
+
+def _no_epochs(text: str) -> str:
+    """A raw `start#end` epoch slot that slipped through becomes its IST window."""
+    return _SLOT_PAIR_RX.sub(lambda m: f"{offers_tools._ist(m.group(1))} → {offers_tools._ist(m.group(2))}", text)
+
+
 def _split_details(text: str) -> tuple[str, str]:
     """The card is the Slack message; everything after ---DETAILS--- becomes a second reply. The card is then shaped:
-    ≤5 bullets clipped at a clause boundary, one-sentence Why/Do; clipped remainders and stray sections join Details."""
+    ≤4 bullets clipped at a clause boundary, one-sentence Why/Do; clipped remainders and stray sections join Details."""
+    text = _no_epochs(_no_emails(text))
     parts = _DETAILS_RX.split(text, maxsplit=1)
     card = parts[0].strip()
     details = parts[1].strip() if len(parts) > 1 else ""

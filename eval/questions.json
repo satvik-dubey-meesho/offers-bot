@@ -88,7 +88,10 @@
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "must_tools": [
+      "optin_"
+    ]
   },
   {
     "id": "q5_howitworks",
@@ -194,7 +197,8 @@
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "env": "stg"
   },
   {
     "id": "q10_web_vs_app",
@@ -264,8 +268,7 @@
     "expect": "Explains WDRP tier + removal experiment + validations (silent-drop guard, excel row checks) from the glossary; checks optin_input_discounts / enrichment for the supplier on the active event; says where the fix lives (pricing/panel vs optin) and who owns it; no Not-checked.",
     "must": [
       "(?i)WDRP",
-      "(?i)159758",
-      "(?i)optin_input_discounts|enrichment|supplier_products"
+      "(?i)159758"
     ],
     "must_not": [
       "(?i)\\*not checked\\*",
@@ -277,7 +280,10 @@
       "(?i)curl -X (DELETE|POST|PUT)",
       "(?i)/debug/cache"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "must_tools": [
+      "optin_(input_discounts|enrichment|supplier_products|supplier_product_count|task)"
+    ]
   },
   {
     "id": "q14_discount_without_consent",
@@ -325,7 +331,11 @@
       "(?m)^[🟢🟡🔴]",
       "\\d{13}#\\d{13}"
     ],
-    "max_card_chars": 1100
+    "max_card_chars": 1100,
+    "env": "stg",
+    "must_tools": [
+      "pom_snapshot"
+    ]
   },
   {
     "id": "q16_timeline_stg",
@@ -351,7 +361,11 @@
       "(?i)approximately"
     ],
     "max_card_chars": 1100,
-    "max_card_lines": 11
+    "max_card_lines": 11,
+    "env": "stg",
+    "must_tools": [
+      "pom_snapshot"
+    ]
   },
   {
     "id": "q17_pricing_tag",

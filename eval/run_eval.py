@@ -1,13 +1,13 @@
 """
 Offline eval runner: asks the bot's answer() a list of questions and writes each answer + cost to eval/out/<ts>/.
-Debug tools are pointed at STAGING for these runs (set OFFERS_DEBUG_BASE_URL / OPTIN_DEBUG_BASE_URL in the command);
-UCL/metrics tools read whatever they read.
+Each question carries `env` (default prd); questions tagged `"env": "stg"` run in a worker whose debug tools point at
+staging (OFFERS_DEBUG_BASE_URL / OPTIN_DEBUG_BASE_URL), the rest at prd. UCL/metrics tools read whatever they read.
+Exit code 1 when any check flags.
 
   set -a; . ./.env; set +a
-  OFFERS_DEBUG_BASE_URL=http://offer-platform-go-http.stg.meesho.int OPTIN_DEBUG_BASE_URL=http://supplier-optin-panel.stg.meesho.int \
-    .venv/bin/python eval/run_eval.py [--only q1,q3] [--parallel 2]
+  .venv/bin/python eval/run_eval.py [--only q1,q3] [--parallel 2]
 """
-import argparse, asyncio, json, os, re, sys, time
+import argparse, asyncio, json, os, re, subprocess, sys, time
 from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -21,14 +21,17 @@ QUESTIONS = json.load(open(os.path.join(ROOT, "eval", "questions.json")))
 async def run_one(q, out_dir, sem):
     async with sem:
         t0 = time.time()
-        ans = await main.answer(q["question"])
+        trace: list = []
+        ans = await main.answer(q["question"], trace=trace)
         dt = time.time() - t0
     path = os.path.join(out_dir, f"{q['id']}.md")
     card, details = main._split_details(ans)
     with open(path, "w") as f:                                  # what Slack would show, then the raw model text
-        f.write(f"# {q['id']} — {q['question']}\n\n_expect:_ {q.get('expect','')}\n\n_elapsed:_ {dt:.0f}s\n\n"
+        f.write(f"# {q['id']} — {q['question']}\n\n_expect:_ {q.get('expect','')}\n\n_elapsed:_ {dt:.0f}s · "
+                f"_tools:_ {', '.join(trace) or 'none'}\n\n"
                 f"## Slack card\n\n{card}\n\n## Details reply\n\n{details or '(none)'}\n\n## Raw model text\n\n{ans}\n")
     flags = []
+    shown = f"{card}\n{details}"                                 # what Slack shows — the raw text is not the contract
     card_lines = [l for l in card.splitlines() if l.strip()]
     visible = re.sub(r"<[^<>|]+\|([^<>]+)>", r"\1", card)          # Slack shows the label, not the URL
     if len(visible) > q.get("max_card_chars", 1000):
@@ -45,28 +48,52 @@ async def run_one(q, out_dir, sem):
     if re.search(r"🟠", card) and not re.search(r"DEGRADED", card):
         flags.append("orange without DEGRADED")
     for bad in q.get("must_not", []):
-        if re.search(bad, ans, re.I):
+        if re.search(bad, shown, re.I):
             flags.append(f"must_not matched: {bad!r}")
     for good in q.get("must", []):
-        if not re.search(good, ans, re.I):
+        if not re.search(good, shown, re.I):
             flags.append(f"must missing: {good!r}")
+    for tool in q.get("must_tools", []):                        # the bot must have CALLED these, not just named them
+        if not any(re.search(tool, t, re.I) for t in trace):
+            flags.append(f"tool not called: {tool!r} (called: {', '.join(trace) or 'none'})")
     print(f"[{q['id']}] {dt:.0f}s  {'OK' if not flags else 'CHECK: ' + '; '.join(flags)}")
     return q["id"], flags
 
 
-async def amain(only, parallel):
-    out_dir = os.path.join(ROOT, "eval", "out", datetime.now().strftime("%Y%m%d-%H%M"))
+async def amain(only, parallel, out_dir):
     os.makedirs(out_dir, exist_ok=True)
     qs = [q for q in QUESTIONS if not only or q["id"] in only]
     sem = asyncio.Semaphore(parallel)
     results = await asyncio.gather(*(run_one(q, out_dir, sem) for q in qs))
-    print(f"\nwrote {len(results)} answers to {out_dir}")
+    print(f"wrote {len(results)} answers to {out_dir}")
     return results
 
+
+STG = {"OFFERS_DEBUG_BASE_URL": "http://offer-platform-go-http.stg.meesho.int",
+       "OPTIN_DEBUG_BASE_URL": "http://supplier-optin-panel.stg.meesho.int"}
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", default="")
     ap.add_argument("--parallel", type=int, default=2)
+    ap.add_argument("--worker", action="store_true", help="internal: run the given ids in this process")
+    ap.add_argument("--out", default=os.path.join(ROOT, "eval", "out", datetime.now().strftime("%Y%m%d-%H%M")))
     a = ap.parse_args()
-    asyncio.run(amain([x for x in a.only.split(",") if x], a.parallel))
+    only = [x for x in a.only.split(",") if x]
+    if a.worker:
+        res = asyncio.run(amain(only, a.parallel, a.out))
+        sys.exit(1 if any(f for _, f in res) else 0)
+    groups: dict = {}
+    for q in QUESTIONS:
+        if not only or q["id"] in only:
+            groups.setdefault(q.get("env", "prd"), []).append(q["id"])
+    rc = 0
+    for env, ids in groups.items():
+        e = {k: v for k, v in os.environ.items() if k not in STG}
+        if env == "stg":
+            e.update(STG)
+        print(f"== {env}: {', '.join(ids)}", flush=True)
+        rc |= subprocess.call([sys.executable, __file__, "--worker", "--only", ",".join(ids), "--parallel", str(a.parallel),
+                               "--out", a.out], env=e)
+    print(f"\n{'ALL OK' if rc == 0 else 'CHECKS FLAGGED'} — answers in {a.out}")
+    sys.exit(rc)
