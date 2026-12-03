@@ -99,6 +99,17 @@ def test_continuation_labels():
     assert details.startswith("• *Why, cont.:*"), details
 
 
+def test_graphs_footer_on_linkless_details():
+    text = "*pid 1 — LIVE*\n• fact [observed]\n*Do:* nothing\n---DETAILS---\n• alerts: 3 today, all resolved [observed]\n• mCache deadline exceeded 10% [observed]"
+    out = main._with_graphs(text, [{"deployable": "offer-platform", "minutes": "15"}], ["http://kibana-prd-observability.prd.meesho.int/app/discover#/?x=1"])
+    card, details = main._split_details(out)
+    assert "*Graphs:*" in details and "/d/offer-platform-golang/" in details and "mcache-client-dashboard" in details and "|logs (Kibana)>" in details, details
+    assert "*Graphs:*" not in card
+    linked = "*pid 1 — LIVE*\n*Do:* nothing\n---DETAILS---\n• see <https://x/y|graph>"
+    assert main._with_graphs(linked, [], []) == linked                       # Details already linked → untouched
+    assert main._with_graphs("*pid 1 — LIVE*\n*Do:* nothing", [{"deployable": "offer-platform"}], []) == "*pid 1 — LIVE*\n*Do:* nothing"   # no Details part → nothing appended
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

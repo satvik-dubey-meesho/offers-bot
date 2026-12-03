@@ -239,8 +239,28 @@ def build_options() -> ClaudeAgentOptions:
     )
 
 
+_KIBANA_RX = re.compile(r'"kibana_url":\s*"([^"]+)"')
+_DL_SUFFIX = "dashboard_links"
+
+
+def _with_graphs(text: str, dl_calls: list[dict], kibana_urls: list[str]) -> str:
+    """A Details reply must point at its graphs: when the model's Details part has no link, append a Graphs footer
+    built from the dashboards it looked at (dashboard_links calls) and the Kibana links its log queries returned."""
+    parts = _DETAILS_RX.split(text, maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip() or "<http" in parts[1]:
+        return text
+    try:
+        footer = offers_tools.graphs_footer(dl_calls, kibana_urls)
+    except Exception:
+        log.debug("graphs footer failed", exc_info=True)
+        return text
+    return text.rstrip() + ("\n\n" + footer if footer else "")
+
+
 async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None) -> str:
     """trace, when given, collects the names of the tools the model called (the eval checks it)."""
+    dl_calls: list[dict] = []        # dashboard_links inputs → Details "Graphs:" footer
+    kibana_urls: list[str] = []      # kibana_url values returned by the log tools
     """One Slack question == one agent session.
 
     ClaudeSDKClient (not query()) because can_use_tool needs the bidirectional control
@@ -286,6 +306,8 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
                                 n_tools += 1
                                 if trace is not None:
                                     trace.append(getattr(b, "name", "?"))
+                                if str(getattr(b, "name", "")).endswith(_DL_SUFFIX) and isinstance(getattr(b, "input", None), dict):
+                                    dl_calls.append(dict(b.input))
                                 try:
                                     arg = json.dumps(getattr(b, "input", {}), ensure_ascii=False)[:160]
                                 except Exception:
@@ -301,6 +323,15 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
                         if t:
                             final_parts.append(t)
                             last_text = t
+                elif type(msg).__name__ == "UserMessage":          # tool results come back as user messages
+                    for b in (getattr(msg, "content", None) or []):
+                        if type(b).__name__ == "ToolResultBlock":
+                            c = getattr(b, "content", "")
+                            raw = c if isinstance(c, str) else json.dumps(c, default=str)
+                            for u in _KIBANA_RX.findall(raw):
+                                u = u.encode().decode("unicode_escape") if "\\u" in u else u
+                                if u not in kibana_urls:
+                                    kibana_urls.append(u)
                 elif isinstance(msg, ResultMessage):
                     if getattr(msg, "is_error", False):
                         last_err = getattr(msg, "result", None)
@@ -325,6 +356,7 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
         log.exception("agent query failed (result_error=%r)", last_err)
         return ":warning: Something went wrong answering that — try again or ping #offers-tech-only."
     text = _strip_preamble("\n\n".join(final_parts).strip())
+    text = _with_graphs(text, dl_calls, kibana_urls)
     return text or "No grounded answer found. Add a service / API / offer id and re-ask, or post in #offers-tech-only."
 
 

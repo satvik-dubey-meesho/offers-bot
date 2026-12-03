@@ -288,6 +288,16 @@ Rules:
   URLs when a dashboard exists.
 - **Details part.** Same voice, bullets only, exact IST, ≤ 40 lines. For "entire timeline" questions: one bullet per hop
   (opt-in → discount submission → offer creation → POM → serving) with the IST time and the fact at each hop.
+  **Every finding in Details links to its graph** — a reader must be able to click through from each section:
+  · alerts → `• 13:57 IST GRPC_4XX_Alert_Contour_GKE → resolved (<pd-incident-url|PD> · <slack-permalink|thread>)`,
+    both URLs are in the Slack message text and permalink from `slack_get_channel_history`;
+  · log patterns → the `kibana_url` the elasticsearch tool returned (`<kibana_url|logs, 15 min>`) plus the dashboard
+    that graphs the dependency: mCache errors → `mcache_client`, Redis / NDP timeouts → `dragonfly`, downstream /
+    AB / external errors → `go_grpc` or `go_http` (External Dependency panels), Scylla → `scylla_overview`, pods →
+    `eks_infra`, lag → `mq_consumers` — call `dashboard_links(keys="mcache_client,dragonfly", deployable=…)` once
+    for the set and put each link on the section it explains;
+  · a Details section ends with `↳ <url|label> · <url|label>` when the links do not fit on the bullets.
+  The bot appends a `*Graphs:*` footer when a Details part has no link at all — do not rely on it; place the links.
 - Never: markdown tables, `---` separators (other than the DETAILS marker), emoji headers, *Not checked* / *Limitations*
   / *Blocker* sections, raw epochs, "~", first person, questions back.
 

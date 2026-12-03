@@ -25,7 +25,8 @@
     "max_card_chars": 1100,
     "must_tools": [
       "dashboard_links"
-    ]
+    ],
+    "must_details_links": true
   },
   {
     "id": "q2_remap",
@@ -75,7 +76,8 @@
     "max_card_chars": 1100,
     "must_tools": [
       "dashboard_links"
-    ]
+    ],
+    "must_details_links": true
   },
   {
     "id": "q4_optin_flow",
@@ -165,7 +167,8 @@
     "max_card_chars": 1100,
     "must_tools": [
       "dashboard_links"
-    ]
+    ],
+    "must_details_links": true
   },
   {
     "id": "q8_killswitch",
@@ -377,7 +380,8 @@
     "must_tools": [
       "pom_snapshot"
     ],
-    "must_details": true
+    "must_details": true,
+    "must_details_links": true
   },
   {
     "id": "q17_pricing_tag",

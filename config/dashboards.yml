@@ -24,13 +24,20 @@ grafana:
     supplier-optin-panel:      {namespace: prd-supplier-optin-panel,      envoy_cluster: prd-supplier-optin-panel_prd-supplier-optin-panel-primary_80, service: supplier-optin-panel, kind: optin}
     supplier-optin-consumer:   {namespace: prd-supplier-optin-consumer,   envoy_cluster: "", service: supplier-optin-consumer, kind: consumer}
     supplier-optin-worker:     {namespace: prd-supplier-optin-worker,     envoy_cluster: "", service: supplier-optin-worker, kind: consumer}
-  # default link set per deployable kind (keys below)
+  # default link set per deployable kind (keys below) — the card's Evidence
   defaults:
     grpc: [golang, envoy_grpc, go_grpc]
     http: [golang, envoy_http, go_http]
     consumer: [golang, mq_consumers]
     java: [java_all, envoy_http]
     optin: [optin_app, go_http, envoy_http]
+  # added to the Details "Graphs:" footer (the bot appends it when a Details reply carries no link of its own)
+  details_extra:
+    grpc: [eks_infra, mcache_client, dragonfly, scylla_overview]
+    http: [eks_infra, mcache_client, scylla_overview]
+    consumer: [eks_infra, mq_producers]
+    java: [telegraf_java, eks_infra]
+    optin: [mq_consumers, eks_infra]
   dashboards:
     golang:
       uid: offer-platform-golang
@@ -152,6 +159,10 @@ grafana:
       title: Supplier Optin Go application layer metrics
       use: supplier-optin-go — sale-insight ingestion funnel, RPS / 4xx / 5xx per API, offer creation, errors by cause
       vars: {k8s_cluster: "$__all", env: prod, service: "{service}"}
+
+kibana:
+  base: http://kibana-prd-observability.prd.meesho.int
+  note: every mcp__ucl__elasticsearch_* result carries a `kibana_url` for the exact query and window — that is the logs link for Details; never hand-build one.
 
 superset:
   base: https://di-prd-superset.meesho.com

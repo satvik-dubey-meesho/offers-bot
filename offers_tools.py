@@ -536,6 +536,39 @@ async def dashboard_links(client, keys: str = "", deployable: str = "offer-platf
     return out
 
 
+def graphs_footer(calls: list[dict], kibana_urls: list[str], minutes_default: int = 30) -> str:
+    """'*Graphs:* <url|Offer Platform Golang> · … · <kibana|logs>' for the deployables the answer looked at.
+    calls = the inputs of the dashboard_links calls made while answering (deployable / keys / window)."""
+    d = load_dashboards()
+    g = d["grafana"]
+    now = time.time()
+    links: list[str] = []
+    seen: set[str] = set()
+    deps = [c.get("deployable") or "offer-platform" for c in calls] or []
+    for c in (calls or [{"deployable": "offer-platform"}] if not deps else calls):
+        dep = (c.get("deployable") or "offer-platform").strip()
+        dv = _deployable_vars(d, dep)
+        try:
+            to = _parse_ist(c["to_ist"]) if c.get("to_ist") else now
+            frm = _parse_ist(c["from_ist"]) if c.get("from_ist") else to - int(c.get("minutes") or minutes_default) * 60
+        except (ValueError, TypeError):
+            to, frm = now, now - minutes_default * 60
+        kind = dv.get("kind", "grpc")
+        keys = [k.strip() for k in str(c.get("keys") or "").split(",") if k.strip()] or list((g.get("defaults") or {}).get(kind, ["golang"]))
+        keys += list((g.get("details_extra") or {}).get(kind, []))
+        for k in keys:
+            db = g["dashboards"].get(k)
+            if not db or (k, dv.get("namespace")) in seen:
+                continue
+            seen.add((k, dv.get("namespace")))
+            label = db["title"] + (f" · {dv['namespace']}" if db.get("vars") and "{namespace}" in json.dumps(db["vars"]) and len(deps) > 1 else "")
+            links.append(f"<{grafana_url(d, k, dv, frm, to)}|{label}>")
+    for u in kibana_urls[-2:]:
+        if u not in seen:
+            seen.add(u); links.append(f"<{u}|logs (Kibana)>")
+    return ("*Graphs:* " + " · ".join(links)) if links else ""
+
+
 async def dashboard_catalog(client) -> dict:
     d = load_dashboards()
     g, s, sl = d["grafana"], d.get("superset") or {}, d.get("slack") or {}
