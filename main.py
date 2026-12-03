@@ -364,13 +364,19 @@ def _clip(line: str, limit: int) -> tuple[str, str]:
     return kept, rest
 
 
+_MENTION_RX = re.compile(r"<!subteam\^[A-Z0-9]+>|<@[A-Z0-9]+>")
+_VERDICT_RX = re.compile(r"^(\*|[🟢🟠🔴])")
+
+
 def _shape_card(card: str) -> tuple[str, str]:
-    """Enforce the card contract in code: verdict + ≤5 short bullets + Why/Do/Evidence; the rest becomes Details."""
+    """Enforce the card contract in code: verdict + ≤4 short bullets + Why/Do/Evidence; the rest becomes Details.
+    The verdict is the first bold or status-emoji line; any prose before it is preamble and goes to Details."""
     keep, moved, nbul = [], [], 0
-    for l in card.splitlines():
-        s = l.strip()
-        if not s:
-            continue
+    lines = [l.strip() for l in card.splitlines() if l.strip()]
+    first_verdict = next((i for i, s in enumerate(lines) if _VERDICT_RX.match(s) and not s.lower().startswith(("*why", "*do", "*evidence"))), None)
+    if first_verdict:
+        moved.extend(lines[:first_verdict]); lines = lines[first_verdict:]
+    for s in lines:
         low = s.lower()
         is_tail = low.startswith(("*why", "*do", "*evidence"))
         is_clean = low.startswith(("✓ clean", "• ✓ clean", "- ✓ clean"))
@@ -383,6 +389,8 @@ def _shape_card(card: str) -> tuple[str, str]:
             if low.startswith("*evidence"):
                 keep.append(s); continue
             k, r = _clip(s, TAIL_MAX)
+            if r and _MENTION_RX.search(r) and not _MENTION_RX.search(k):   # a clipped Do keeps its page
+                k = f"{k} — {_MENTION_RX.search(r).group(0)}"
             keep.append(k); (moved.append(r) if r else None); continue
         if is_clean:
             k, r = _clip(s, BULLET_MAX)
