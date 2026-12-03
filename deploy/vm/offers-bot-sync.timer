@@ -1,0 +1,11 @@
+[Unit]
+Description=offers-bot: check git for changes every 5 minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+Unit=offers-bot-sync.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=offers-bot: pull config/skills/code from git and restart on change
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/offers-bot/deploy/vm/sync.sh

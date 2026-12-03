@@ -1,0 +1,4 @@
+slack-bolt==1.23.0
+aiohttp==3.13.3   # first line with cp314 manylinux wheels; the VM has python 3.14 and no gcc
+claude-agent-sdk==0.2.105
+pyyaml==6.0.3       # endpoints.yml + models.yml; 6.0.3 is the first with cp314 wheels

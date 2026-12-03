@@ -1,0 +1,505 @@
+"""
+Read-only tools over the offers team's debug endpoints, declared in config/endpoints.yml and served two ways:
+
+  * in-process inside the bot (claude_agent_sdk.create_sdk_mcp_server) — tool names mcp__offers__* and mcp__optin__*;
+  * as a standalone network MCP (FastMCP, streamable-HTTP over HTTP/1.1) via mcp_http.py — so Cipher/Khoj, other bots
+    or anyone's Claude Code can call the same tools from the VM.
+
+Only GET routes are declared. DELETE/POST debug routes are deliberately NOT exposed. Two things live in code, not YAML:
+the composite `pom_snapshot` (fans out over many routes and computes a comparison) and the `zk_grep` post-filter.
+Every response is annotated with `<field>_ist` / `_timeslots_ist` / `<field>_human` so the model never converts epochs.
+
+Env:
+  OFFERS_ENDPOINTS_YML    default ./config/endpoints.yml
+  OFFERS_DEBUG_BASE_URL   default http://offer-platform-go-http.prd.meesho.int   (stg: http://offer-platform-go-http.stg.meesho.int)
+  OPTIN_DEBUG_BASE_URL    default http://supplier-optin-panel.prd.meesho.int     (stg: http://supplier-optin-panel.stg.meesho.int)
+  OFFERS_DEBUG_HEADERS    optional JSON object of extra headers — lives in the env file, never in prompts
+  OFFERS_DEBUG_TIMEOUT_S  default 10
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
+
+import yaml
+
+MAX_TEXT = 30_000   # events/active alone is ~46 events; keep tool results bounded so one call doesn't cost $0.5
+ENDPOINTS_YML = os.environ.get("OFFERS_ENDPOINTS_YML", os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "endpoints.yml"))
+
+_UUID = re.compile(r"^[0-9a-fA-F-]{36}$")
+_COMPOSITE = re.compile(r"^[A-Za-z0-9_:\-]{1,128}$")          # composite offer ids are opaque tokens
+_INT = re.compile(r"^\d{1,19}$")
+_TOKEN = re.compile(r"^[A-Za-z0-9_\-:.]{1,64}$")
+
+
+# =================================================================== param validation (by YAML `type`)
+def _v_int(v, name):
+    s = str(v).strip()
+    if not _INT.match(s):
+        raise ValueError(f"{name} must be a positive integer")
+    return s
+
+
+def _v_int_list(v, name):
+    ids = ",".join(_v_int(x, name) for x in str(v or "").split(",") if x.strip())
+    if not ids:
+        raise ValueError(f"{name} (comma-separated integers) required")
+    return ids
+
+
+def _v_offer_id(v, name):
+    s = str(v).strip()
+    if not (_UUID.match(s) or _COMPOSITE.match(s)):
+        raise ValueError(f"{name} must be an offer UUID or a composite offer id")
+    return quote(s, safe="")
+
+
+def _v_user_id(v, name):
+    s = str(v or "").strip()
+    if not s or len(s) > 64:
+        raise ValueError(f"{name} required")
+    return quote(s, safe="")
+
+
+def _v_token(v, name):
+    s = str(v or "").strip()
+    if not _TOKEN.match(s):
+        raise ValueError(f"{name} must be a short id/token")
+    return s
+
+
+def _v_token_list(v, name):
+    f = ",".join(_v_token(x.strip(), name) for x in str(v or "").split(",") if x.strip())
+    if not f:
+        raise ValueError(f"{name} (comma-separated) required")
+    return f
+
+
+def _v_bool(v, name):
+    return "true" if str(v).strip().lower() in ("true", "1", "yes") else "false"
+
+
+def _v_str(v, name):
+    return str(v)
+
+
+_VALIDATORS = {"int": _v_int, "int_list": _v_int_list, "offer_id": _v_offer_id, "user_id": _v_user_id,
+               "token": _v_token, "token_list": _v_token_list, "bool": _v_bool, "str": _v_str}
+
+
+def _validate(spec: dict, name: str, raw):
+    t = spec.get("type", "str")
+    if t == "enum":
+        values = [str(x) for x in spec.get("values", [])]
+        s = str(raw).strip()
+        for cand in (s, s.lower(), s.upper()):
+            if cand in values:
+                return cand
+        raise ValueError(f"{name} must be one of {values}")
+    if t == "size":
+        n = int(_v_int(raw, name))
+        return str(min(n, int(spec.get("max", n))))
+    return _VALIDATORS[t](raw, name)
+
+
+# =================================================================== time annotation (IST, LIVE/UPCOMING/ENDED)
+IST = timezone(timedelta(hours=5, minutes=30))
+_SLOT_RX = re.compile(r"^(\d{13})#(\d{13})$")
+_TIMEISH = ("time", "_at", "slot", "start", "end", "expire", "date", "valid", "created", "updated", "modified")
+_DURATIONISH = ("ttl", "duration", "expiry", "lookahead", "look_ahead", "window")
+
+
+def _is_epoch(v) -> bool:
+    s = str(v)
+    return s.isdigit() and (len(s) == 13 or len(s) == 10) and s[0] != "0"
+
+
+def _ist(v) -> str:
+    s = str(v); ts = int(s) / (1000 if len(s) == 13 else 1)
+    return datetime.fromtimestamp(ts, IST).strftime("%Y-%m-%d %H:%M IST")
+
+
+def _rel(v, now: float) -> str:
+    s = str(v); ts = int(s) / (1000 if len(s) == 13 else 1)
+    d = int(ts - now); past = d < 0; d = abs(d)
+    days, rem = divmod(d, 86400); hours, rem = divmod(rem, 3600); mins = rem // 60
+    txt = (f"{days}d {hours}h" if days else f"{hours}h {mins}m" if hours else f"{mins}m")
+    return f"{txt} ago" if past else f"in {txt}"
+
+
+def _human_duration(v, key: str) -> str:
+    ms = float(v) * (1 if ("ms" in key or float(v) > 10_000_000) else 1000)   # ms unless clearly seconds
+    d = int(abs(ms) // 1000); days, rem = divmod(d, 86400); h, rem = divmod(rem, 3600); m, s = divmod(rem, 60)
+    return f"{days}d {h}h {m}m" if days else f"{h}h {m}m {s}s" if h else f"{m}m {s}s"
+
+
+def slot_desc(a, b, now: float | None = None) -> str:
+    """'2026-10-23 00:00 IST → 2026-11-03 00:00 IST (LIVE now, ends in 2h 10m)' for a start#end pair."""
+    now = time.time() if now is None else now
+    ta = int(a) / 1000; tb = int(b) / 1000
+    if ta <= now < tb:
+        state = f"LIVE now, ends {_rel(b, now)}"
+    elif now < ta:
+        state = f"UPCOMING, starts {_rel(a, now)}"
+    else:
+        state = f"ENDED {_rel(b, now)}"
+    return f"{_ist(a)} → {_ist(b)} ({state})"
+
+
+def annotate_times(obj, now: float | None = None, depth: int = 0):
+    """Add `<key>_ist` for epochs under time-ish keys and for `start#end` slot strings, `_timeslots_ist` for POM slot keys,
+    `<key>_human` for TTL/duration numbers — so the model never has to convert epochs itself."""
+    now = time.time() if now is None else now
+    if depth > 14:
+        return obj
+    if isinstance(obj, dict):
+        out = {}
+        slot_keys = []
+        for k, v in obj.items():
+            out[k] = annotate_times(v, now, depth + 1)
+            ks = str(k); kl = ks.lower()
+            if _SLOT_RX.match(ks):
+                slot_keys.append(ks)
+            if isinstance(v, str) and _SLOT_RX.match(v):
+                a, b = _SLOT_RX.match(v).groups(); out[ks + "_ist"] = slot_desc(a, b, now)
+            elif isinstance(v, (int, str)) and not isinstance(v, bool) and _is_epoch(v) and any(x in kl for x in _TIMEISH) and "ttl" not in kl:
+                out[ks + "_ist"] = f"{_ist(v)} ({_rel(v, now)})"
+            elif isinstance(v, list) and v and all(isinstance(x, str) and _SLOT_RX.match(x) for x in v):
+                out[ks + "_ist"] = [slot_desc(*_SLOT_RX.match(x).groups(), now) for x in v]
+            elif isinstance(v, (int, float, str)) and not isinstance(v, bool) and any(x in kl for x in _DURATIONISH) \
+                    and str(v).lstrip("-").replace(".", "", 1).isdigit():
+                out[ks + "_human"] = _human_duration(v, kl)
+        if slot_keys:
+            out["_timeslots_ist"] = {k: slot_desc(*_SLOT_RX.match(k).groups(), now) for k in slot_keys}
+        return out
+    if isinstance(obj, list):
+        return [annotate_times(x, now, depth + 1) for x in obj]
+    return obj
+
+
+def _bounded(obj) -> str:
+    try:
+        obj = annotate_times(obj)
+    except Exception:
+        pass
+    s = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False, default=str)
+    return s if len(s) <= MAX_TEXT else s[:MAX_TEXT] + f"\n…[truncated at {MAX_TEXT} chars]"
+
+
+# =================================================================== the YAML-declared client
+def load_endpoints(path: str = ENDPOINTS_YML) -> dict:
+    with open(path, encoding="utf-8") as f:
+        doc = yaml.safe_load(f) or {}
+    if int(doc.get("version", 0)) != 1 or "services" not in doc:
+        raise ValueError(f"{path}: expected version: 1 with a services: map")
+    return doc
+
+
+class DeclaredClient:
+    """One service from endpoints.yml: validates params per the declaration, builds the route, GETs it."""
+
+    def __init__(self, service: str, doc: dict | None = None) -> None:
+        doc = doc or load_endpoints()
+        if service not in doc["services"]:
+            raise KeyError(f"service {service!r} not in {ENDPOINTS_YML}")
+        self.service = service
+        self.cfg = doc["services"][service]
+        self.tools: dict = self.cfg.get("tools") or {}
+        self.base = os.environ.get(self.cfg.get("base_url_env", ""), self.cfg.get("default_base_url", "")).rstrip("/")
+        self.timeout_s = float(os.environ.get(self.cfg.get("timeout_env", "OFFERS_DEBUG_TIMEOUT_S"), "10"))
+        try:
+            self.headers = json.loads(os.environ.get(self.cfg.get("headers_env", ""), "") or "{}")
+        except json.JSONDecodeError:
+            self.headers = {}
+
+    # ---- transport: plain HTTP/1.1 GET
+    async def get(self, path: str, params: dict | None = None) -> dict:
+        import aiohttp
+        params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
+        url = f"{self.base}{path}"
+        connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())   # OS resolver: honours VPN split-DNS
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout_s), connector=connector) as s:
+            async with s.get(url, params=params, headers={"Accept": "application/json", **self.headers}) as r:
+                body = await r.text()
+                if r.status in (404, 500) and "not found" in body.lower():
+                    return {"_note": "not found (no such row)", "url": url, "params": params or None}
+                if r.status >= 400:
+                    raise RuntimeError(f"HTTP {r.status} {url}: {body[:300]}")
+                if not body.strip():
+                    return {"_note": "200 with empty body = cache/DB miss (debug routes return nil, not 404)", "url": url}
+                try:
+                    data = json.loads(body)
+                except json.JSONDecodeError:
+                    data = body
+                return {"url": url, "params": params or None, "data": data}
+
+    # ---- declaration → request
+    def _params(self, tool: str, raw: dict) -> dict:
+        spec = self.tools[tool]
+        pspec: dict = spec.get("params") or {}
+        given = {k: v for k, v in (raw or {}).items() if v not in (None, "")}
+        unknown = set(given) - set(pspec)
+        if unknown:
+            raise ValueError(f"{tool}: unknown parameter(s) {sorted(unknown)}")
+        out = {}
+        for name, ps in pspec.items():
+            val = given.get(name, ps.get("default"))
+            if val in (None, ""):
+                req = ps.get("required", False)
+                rif = ps.get("required_if") or {}
+                if rif:
+                    req = all(str(given.get(k, pspec.get(k, {}).get("default"))) == str(v) for k, v in rif.items())
+                if req:
+                    raise ValueError(f"{tool}: {name} is required")
+                continue
+            out[name] = _validate(ps, name, val)
+        for group in spec.get("any_of") or []:
+            if not any(g in out for g in group):
+                raise ValueError(f"{tool}: give at least one of {group}")
+        for dname, d in (spec.get("derive") or {}).items():
+            src = out.get(d["from"])
+            out[dname] = str(d["map"].get(src, ""))
+        return out
+
+    def _route(self, tool: str, p: dict) -> tuple[str, dict]:
+        spec = self.tools[tool]
+        path = spec.get("path")
+        if isinstance(path, dict):
+            key = p.get(path["by"])
+            tmpl = path.get(str(key), path.get("default"))
+            if tmpl is None:
+                raise ValueError(f"{tool}: no route for {path['by']}={key!r}")
+        else:
+            tmpl = path
+        used = set(re.findall(r"{(\w+)}", tmpl))
+        try:
+            url_path = tmpl.format(**{k: p.get(k, "") for k in used})
+        except KeyError as e:
+            raise ValueError(f"{tool}: missing path parameter {e}") from None
+        query = {qname: p[pname] for qname, pname in (spec.get("query") or {}).items() if pname in p}
+        return url_path, query
+
+    async def call(self, tool: str, **raw):
+        if tool not in self.tools:
+            raise KeyError(f"{self.service}: no tool {tool!r} in {ENDPOINTS_YML}")
+        spec = self.tools[tool]
+        p = self._params(tool, raw)
+        comp = spec.get("composite")
+        if comp:
+            return await COMPOSITES[comp](self, **p)
+        path, query = self._route(tool, p)
+        res = await self.get(path, query)
+        post = spec.get("post")
+        if post:
+            res = POST_HOOKS[post](res, p)
+        return res
+
+    def __getattr__(self, name):            # client.offer_details(id=..., tier=...) keeps working
+        if name.startswith("_") or name not in self.__dict__.get("tools", {}):
+            raise AttributeError(name)
+        async def _m(**kw):
+            return await self.call(name, **kw)
+        return _m
+
+    def specs(self) -> list[tuple[str, str, dict]]:
+        """(name, description, {param: str}) for every declared tool — what both MCP adapters register."""
+        return [(name, " ".join(str(spec.get("description", "")).split()), {p: str for p in (spec.get("params") or {})})
+                for name, spec in self.tools.items()]
+
+
+def OffersDebugClient() -> DeclaredClient:
+    return DeclaredClient("offers")
+
+
+def OptinDebugClient() -> DeclaredClient:
+    return DeclaredClient("optin")
+
+
+# =================================================================== code hooks referenced from the YAML
+def zk_grep(res: dict, p: dict) -> dict:
+    """Keep only ZK keys whose dotted path matches p['grep'] (case-insensitive); grep='' = everything."""
+    grep = p.get("grep", "")
+    data = res.get("data") if isinstance(res, dict) else None
+    if not grep or not isinstance(data, dict):
+        return res
+    rx = re.compile(grep, re.I)
+    def walk(node, path):
+        if isinstance(node, dict):
+            out = {}
+            for k, v in node.items():
+                pth = f"{path}.{k}" if path else str(k)
+                if rx.search(pth):
+                    out[k] = v
+                else:
+                    kept = walk(v, pth)
+                    if kept not in (None, {}, []):
+                        out[k] = kept
+            return out
+        return None
+    res = dict(res); res["data"] = walk(data, ""); res["_note"] = f"filtered by grep={grep!r}; call with grep='' for the full config"
+    return res
+
+
+async def pom_snapshot(client: DeclaredClient, product_id: str, supplier_id: str, include_raw: str = "false") -> dict:
+    """ONE call for a (product_id, supplier_id): POM across currentvalid/service/cache/db, every offer's details (service +
+    db) and base template, NDP upcoming, the offers' events (modified slots) and the ZK remap/kill-switch keys — with a
+    computed comparison so the model does not have to diff tiers by hand. Times are given in IST (slot_desc)."""
+    pid, sid = product_id, supplier_id
+    tiers = ("currentvalid", "service", "cache", "db")
+    got = await asyncio.gather(*(client.call("product_supplier_offers", product_id=pid, supplier_id=sid, tier=x) for x in tiers), return_exceptions=True)
+    tier_res = {x: (r if not isinstance(r, Exception) else {"_error": str(r)}) for x, r in zip(tiers, got)}
+    slot_rx = re.compile(r"\b(\d{13})#(\d{13})\b")
+    uuid_rx = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+    hex_rx = re.compile(r"\b[0-9a-f]{32}\b")
+    per_tier, ids_order = {}, []
+    for x in tiers:
+        txt = json.dumps(tier_res[x], default=str)
+        ids = []
+        for m in uuid_rx.findall(txt) + hex_rx.findall(txt):
+            if m not in ids:
+                ids.append(m)
+        slots = sorted({f"{a}#{b}" for a, b in slot_rx.findall(txt)})
+        per_tier[x] = {"offer_ids": ids, "timeslots": [slot_desc(*s.split("#")) for s in slots], "timeslots_epoch": slots,
+                       "note": tier_res[x].get("_note") if isinstance(tier_res[x], dict) else None,
+                       "error": tier_res[x].get("_error") if isinstance(tier_res[x], dict) else None}
+        for i in ids:
+            if i not in ids_order:
+                ids_order.append(i)
+    ids_order = ids_order[:6]
+    keep = ("status", "event_id", "program_id", "opt_in_id", "funding_type", "offer_type", "created_at", "updated_at",
+            "created_by", "client_id", "disabled_by", "disabled_reason", "disabled_client_id", "base_offer_details_id",
+            "audience_ids", "applicable_on_all_products", "inventory_count", "version", "timeslots", "time_slots",
+            "discounts", "discount", "redemption_id", "construct", "name", "schema_version", "remote_cache_expire_at")
+
+    def pick(d):
+        if not isinstance(d, dict):
+            return None
+        inner = d.get("data") if isinstance(d.get("data"), dict) else d
+        out = {k: inner[k] for k in keep if k in inner}
+        for v in inner.values():        # one level of nesting (e.g. {"offer": {...}})
+            if isinstance(v, dict):
+                for k in keep:
+                    if k in v and k not in out:
+                        out[k] = v[k]
+        if "_note" in d:
+            out["_note"] = d["_note"]
+        return out or {"_raw_keys": list(inner.keys())[:12]}
+
+    async def details(oid):
+        svc, db, base = await asyncio.gather(client.call("offer_details", id=oid, tier="service"), client.call("offer_details", id=oid, tier="db"),
+                                             client.call("base_offer_details", id=oid, tier="service"), return_exceptions=True)
+        return oid, {"service": pick(svc) if not isinstance(svc, Exception) else {"_error": str(svc)},
+                     "db": pick(db) if not isinstance(db, Exception) else {"_error": str(db)},
+                     "base_template": pick(base) if not isinstance(base, Exception) else {"_error": str(base)}}
+
+    det = dict(await asyncio.gather(*(details(o) for o in ids_order))) if ids_order else {}
+    event_ids = []
+    for o in det.values():
+        for tier in ("service", "db"):
+            e = (o.get(tier) or {}).get("event_id")
+            if e not in (None, "") and str(e) not in event_ids:
+                event_ids.append(str(e))
+    ev_got = await asyncio.gather(*(client.call("events", mode="byid", id=e) for e in event_ids[:3]), return_exceptions=True)
+    events = {}
+    for e, r in zip(event_ids[:3], ev_got):
+        if isinstance(r, Exception):
+            events[e] = {"_error": str(r)}
+        else:
+            txt = json.dumps(r, default=str)
+            mslots = sorted({f"{a}#{b}" for a, b in slot_rx.findall(txt)})
+            events[e] = {"modified_time_slots": [slot_desc(*s.split("#")) for s in mslots], "modified_time_slots_epoch": mslots,
+                         "snippet": txt[:1500]}
+    ndp, zk = await asyncio.gather(client.call("upcoming_ndp_offers", product_id=pid, supplier_id=sid), client.call("zk_config"), return_exceptions=True)
+    cache_slots, db_slots = set(per_tier["cache"]["timeslots_epoch"]), set(per_tier["db"]["timeslots_epoch"])
+    ev_slots = {s for e in events.values() for s in e.get("modified_time_slots_epoch", [])}
+    comparison = {
+        "now_ist": datetime.now(IST).strftime("%Y-%m-%d %H:%M IST"),
+        "currently_valid_offer_ids": per_tier["currentvalid"]["offer_ids"],
+        "offer_ids_by_tier": {x: per_tier[x]["offer_ids"] for x in tiers},
+        "cache_vs_db_timeslots_differ": bool(cache_slots and db_slots and cache_slots != db_slots),
+        "cache_slots_match_event_modified_slots": bool(cache_slots and cache_slots <= ev_slots) if ev_slots else None,
+        "verdict_hint": None,
+    }
+    if comparison["cache_vs_db_timeslots_differ"]:
+        comparison["verdict_hint"] = ("cache timeslots == the event's modified_time_slots → sale-date REMAPPING by design, not staleness"
+                                      if comparison["cache_slots_match_event_modified_slots"] else
+                                      "cache and DB timeslots differ and the cache slots are NOT the event's modified slots → check zk event.modifiedOfferReadSlots / program modified_time_slots before calling it stale")
+    statuses = {o: {t: (d.get(t) or {}).get("status") for t in ("service", "db")} for o, d in det.items()}
+    comparison["status_by_offer"] = statuses
+    if ids_order and not comparison["currently_valid_offer_ids"]:
+        disabled = [o for o, s in statuses.items() if str(s.get("service") or s.get("db") or "").upper() == "DISABLED"]
+        comparison["why_nothing_valid_now"] = ("all mapped offers are DISABLED" if disabled and len(disabled) == len(ids_order)
+                                               else "mapped offers exist but none has a slot covering now, or they are filtered (disabled event/optin/program, zero inventory, FGO/combo construct path)")
+    out = {"product_id": pid, "supplier_id": sid, "comparison": comparison, "tiers": per_tier, "offers": det, "events": events,
+           "ndp_upcoming": (ndp if not isinstance(ndp, Exception) else {"_error": str(ndp)}),
+           "zk_remap_and_killswitches": ((zk.get("data") if isinstance(zk, dict) else zk) if not isinstance(zk, Exception) else {"_error": str(zk)})}
+    if str(include_raw).lower() in ("true", "1", "yes"):
+        out["raw_tiers"] = tier_res
+    return out
+
+
+COMPOSITES = {"pom_snapshot": pom_snapshot}
+POST_HOOKS = {"zk_grep": zk_grep}
+
+
+# =================================================================== the two adapters
+def _sdk_server(name: str, client: DeclaredClient):
+    from claude_agent_sdk import create_sdk_mcp_server, tool
+    tools = []
+    for tname, desc, schema in client.specs():
+        def make(tname=tname):
+            async def handler(args):
+                try:
+                    return {"content": [{"type": "text", "text": _bounded(await client.call(tname, **{k: v for k, v in (args or {}).items() if v not in (None, "")}))}]}
+                except Exception as e:
+                    return {"content": [{"type": "text", "text": f"ERROR: {e}"}], "is_error": True}
+            return handler
+        tools.append(tool(tname, desc, schema)(make()))
+    return create_sdk_mcp_server(name=name, version="2.0.0", tools=tools)
+
+
+def offers_servers() -> dict:
+    """In-process MCP servers for the bot, one per service in endpoints.yml. A broken one is skipped, not fatal."""
+    out = {}
+    doc = load_endpoints()
+    for name, cfg in doc["services"].items():
+        if os.environ.get(cfg.get("base_url_env", ""), "x") == "":
+            continue   # explicitly disabled with an empty URL
+        try:
+            out[name] = _sdk_server(name, DeclaredClient(name, doc))
+        except Exception as e:
+            print(f"{name} debug tools disabled: {e}", file=sys.stderr)
+    return out
+
+
+def build_fastmcp(host: str = "0.0.0.0", port: int = 8081):
+    """The same tools over HTTP (one endpoint, every service), for Khoj/Cipher, other bots or Claude Code."""
+    from mcp.server.fastmcp import FastMCP
+    mcp = FastMCP("offers", host=host, port=port, instructions=(
+        "Read-only probes over Meesho offer-platform-go (POM, offer details, NDP, user offers, audiences, events, ZK config) "
+        "and supplier-optin-go (tasks/work units, input discounts, PDR, enrichment, supplier-product ES docs) debug endpoints, "
+        "declared in config/endpoints.yml. Times are annotated in IST. Cache timeslots differing from DB is usually "
+        "sale-date remapping by design."))
+    doc = load_endpoints()
+    for name in doc["services"]:
+        client = DeclaredClient(name, doc)
+        for tname, desc, schema in client.specs():
+            def make(tname=tname, desc=desc, schema=schema, client=client):
+                async def handler(**kwargs):
+                    return _bounded(await client.call(tname, **{k: v for k, v in kwargs.items() if v not in (None, "")}))
+                # FastMCP builds the input schema from the signature: one str parameter per declared param, str return.
+                params = [inspect.Parameter(p, inspect.Parameter.KEYWORD_ONLY, default="", annotation=str) for p in schema]
+                handler.__signature__ = inspect.Signature(params, return_annotation=str)
+                handler.__name__ = tname
+                handler.__doc__ = desc
+                return handler
+            mcp.add_tool(make(), name=tname, description=desc)
+    return mcp

@@ -1,0 +1,25 @@
+[Unit]
+Description=offers-mcp (read-only offer-platform-go debug tools over MCP streamable-HTTP, :8091/mcp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=offersbot
+Group=offersbot
+WorkingDirectory=/opt/offers-bot
+EnvironmentFile=/etc/offers-bot/env
+Environment=HOME=/var/lib/offers-bot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+# 8081 left free for Flink REST
+Environment=OFFERS_MCP_PORT=8091
+ExecStart=/opt/offers-bot/.venv/bin/python -u mcp_http.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/offers-bot
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,43 @@
+# Manifest currently saved on app A09L32JR7J5 (pending IT approval of the reinstall), kept here so the repo matches Slack.
+# Strictly required for the bot: app_mentions:read, chat:write, channels:history (+ groups:history for private channels)
+# and events app_mention, message.channels (+ message.groups). The rest are optional (DMs, name lookups) and can be
+# dropped on a future re-paste if IT asks for a smaller list.
+display_information:
+  name: Offers Bot
+  description: Anything related to offers automation will be handled by this bot.
+  background_color: "#001454"
+features:
+  bot_user:
+    display_name: Offers Bot
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - channels:history
+      - channels:read
+      - groups:history
+      - groups:read
+      - im:history
+      - im:read
+      - im:write
+      - usergroups:read
+      - users:read
+      - incoming-webhook
+      - chat:write
+      - reactions:read
+      - reactions:write
+  pkce_enabled: false
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.channels
+      - message.groups
+      - message.im
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  is_mcp_enabled: false
+  token_rotation_enabled: false

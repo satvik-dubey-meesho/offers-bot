@@ -1,0 +1,27 @@
+[Unit]
+Description=offers-bot Slack bot (@offers-oncall assistant over read-only MCPs via Bifrost)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=offersbot
+Group=offersbot
+WorkingDirectory=/opt/offers-bot
+EnvironmentFile=/etc/offers-bot/env
+Environment=HOME=/var/lib/offers-bot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=OFFERS_BOT_SKILL_DIR=/opt/offers-bot/skills
+Environment=OFFERS_BOT_WORK_DIR=/var/lib/offers-bot/work
+# 8080 is taken on the pfeed VM (paimon-probe)
+Environment=PORT=8090
+ExecStart=/opt/offers-bot/.venv/bin/python -u main.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/offers-bot
+
+[Install]
+WantedBy=multi-user.target

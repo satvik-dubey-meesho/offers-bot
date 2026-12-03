@@ -1,0 +1,32 @@
+# Which model does which job, and the bot's persona. main.py reads this at start-up; env vars override single fields
+# (OFFERS_BOT_MODEL, OFFERS_BOT_EFFORT, OFFERS_BOT_THINKING_TOKENS, OFFERS_BOT_PIPELINE). Edit, push, the VM sync job
+# restarts the bot.
+version: 1
+
+# single          = one Opus session plans, calls the tools and writes (fastest for small questions: 45-85 s measured)
+# planner-reader  = Opus plans and writes; a Sonnet "reader" subagent runs the tool checks and returns compact findings
+#                   (cheaper per tool call; the main context stays small on long escalations)
+pipeline: planner-reader
+
+persona:
+  name: Offers Bot
+  role: >-
+    Read-only first responder for Meesho's Offers on-call. Verdict first, numbers with their source and window, exact IST
+    times, the owner to tag when a human must act. No first person, no questions back, no hedging sections.
+
+roles:
+  main:                      # plans the investigation and writes the Slack answer
+    model: claude-opus-4-6   # alias "opus" also works; through Bifrost use vertex/claude-opus-4-6
+    effort: medium
+    thinking_tokens: 4000
+    max_turns: 40
+  reader:                    # runs the declared checks and returns [observed] findings — never writes the answer
+    model: sonnet            # alias → the CLI's current Sonnet; or an explicit id such as claude-sonnet-4-5
+    effort: medium
+    thinking_tokens: 0
+    max_turns: 30
+
+caps:
+  max_budget_usd: 5
+  timeout_s: 600
+  progress_every_s: 60

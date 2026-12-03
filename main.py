@@ -1,0 +1,462 @@
+"""
+offers-bot — Slack bot for @offers-oncall, same shape as Meesho/dbe-agent-service and
+Meesho/Feedie feed-widget-bot: slack_bolt (Socket Mode) + the Claude Agent SDK.
+
+Triggers (all answer in-thread):
+  - "@Offers Bot <question>" in a channel the bot is in
+  - any message that tags the @offers-oncall user group (<!subteam^S07RQRFRW02>)
+  - DM to the bot
+Claude is reached through the Meesho Bifrost gateway (ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN).
+Grounding = read-only MCPs (UCL, Khoj, Smaran) + the offers-oncall skill in ./skills.
+Socket Mode = outbound WebSocket to Slack: no public endpoint, no ingress, 1 replica.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import re
+import shlex
+import time
+from datetime import datetime, timedelta, timezone
+
+from aiohttp import web
+from slack_bolt.async_app import AsyncApp
+from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
+
+import yaml
+from claude_agent_sdk import (
+    ClaudeSDKClient,
+    ClaudeAgentOptions,
+    AgentDefinition,
+    AssistantMessage,
+    ResultMessage,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ToolPermissionContext,
+)
+
+from slack_format import to_slack
+import offers_tools
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+log = logging.getLogger("offers-bot")
+
+# Bifrost rejects unknown `anthropic-beta` headers the Claude Code CLI sends (HTTP 400,
+# surfaces as "Claude Code returned an error result: success"). Same fix as dbe-agent-service.
+os.environ.setdefault("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1")
+
+# ---- config -------------------------------------------------------------------------------
+ONCALL_GROUP_ID = os.environ.get("OFFERS_ONCALL_GROUP_ID", "S07RQRFRW02")   # @offers-oncall
+ONCALL_TAG = f"<!subteam^{ONCALL_GROUP_ID}>"
+# Extra trigger for testing in a public channel without pinging the real on-call group,
+# e.g. "offersbot: is offer-platform healthy?". Empty = off.
+TRIGGER_WORD = os.environ.get("OFFERS_BOT_TRIGGER_WORD", "offersbot:").lower()
+MODELS_YML = os.environ.get("OFFERS_BOT_MODELS_YML", os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "models.yml"))
+
+
+def _load_models() -> dict:
+    try:
+        with open(MODELS_YML, encoding="utf-8") as f:
+            doc = yaml.safe_load(f) or {}
+    except OSError:
+        doc = {}
+    doc.setdefault("roles", {}); doc["roles"].setdefault("main", {}); doc["roles"].setdefault("reader", {})
+    doc.setdefault("caps", {}); doc.setdefault("persona", {})
+    return doc
+
+
+MODELS = _load_models()
+_MAIN, _READER, _CAPS = MODELS["roles"]["main"], MODELS["roles"]["reader"], MODELS["caps"]
+PIPELINE = os.environ.get("OFFERS_BOT_PIPELINE", MODELS.get("pipeline", "single"))          # single | planner-reader
+MODEL = os.environ.get("OFFERS_BOT_MODEL", _MAIN.get("model", "vertex/claude-opus-4-6"))      # the id Bifrost has approved for the VK
+READER_MODEL = os.environ.get("OFFERS_BOT_READER_MODEL", _READER.get("model", "sonnet"))
+# Absolute: the agent runs with cwd=WORK_DIR, so a relative path would point at the wrong place.
+SKILL_DIR = os.path.abspath(os.environ.get("OFFERS_BOT_SKILL_DIR", os.path.join(os.path.dirname(__file__), "skills")))
+WORK_DIR = os.environ.get("OFFERS_BOT_WORK_DIR", "/tmp/offers-bot-work")
+MAX_TURNS = int(os.environ.get("OFFERS_BOT_MAX_TURNS", _MAIN.get("max_turns", 40)))
+MAX_BUDGET_USD = float(os.environ.get("OFFERS_BOT_MAX_BUDGET_USD", _CAPS.get("max_budget_usd", 5)))
+ANSWER_TIMEOUT_S = int(os.environ.get("OFFERS_BOT_TIMEOUT_S", _CAPS.get("timeout_s", 600)))   # wall-clock cap per question
+PROGRESS_EVERY_S = int(os.environ.get("OFFERS_BOT_PROGRESS_S", _CAPS.get("progress_every_s", 60)))     # edit the "looking into it" line this often
+THREAD_MSGS = int(os.environ.get("OFFERS_BOT_THREAD_MSGS", "20"))
+DEDUP_SECONDS = int(os.environ.get("OFFERS_BOT_DEDUP_SECONDS", "300"))
+# Comma-separated channel IDs the bot may answer in; empty = any channel it is invited to.
+ALLOWED_CHANNELS = {c for c in os.environ.get("OFFERS_BOT_CHANNELS", "").split(",") if c}
+LOADING = os.environ.get("OFFERS_BOT_LOADING_EMOJI", ":arrows_counterclockwise:")
+
+# Read-only MCP servers the agent may use. Each registers only when its URL is set.
+MCP_URLS = {
+    "ucl": os.environ.get("UCL_MCP_URL", "http://ucl.prd.meesho.int/mcp"),
+    "khoj": os.environ.get("KHOJ_MCP_URL", "http://khoj-ai.int.meesho.int/mcp/"),
+    "smaran": os.environ.get("SMARAN_MCP_URL", "http://smaran.prd.meesho.int/mcp"),
+}
+
+
+def mcp_servers() -> dict:
+    servers = {name: {"type": "http", "url": url} for name, url in MCP_URLS.items() if url}
+    # Offers debug endpoints (POM / offer details / NDP / audiences) as an in-process MCP server —
+    # Vivek's "MCP tools over the debug endpoints" idea; no separate hosting needed.
+    servers.update(offers_tools.offers_servers())
+    return servers
+
+
+# ---- tool gate: READ-ONLY by construction ----------------------------------------------------
+# permission_mode="default" routes every tool call here (bypassPermissions would skip it).
+_WRITE_METHOD = re.compile(r"(^|\s)(-X|--method)(\s|=)\s*(POST|PUT|PATCH|DELETE)\b", re.I)
+_BODY_FLAG = re.compile(r"(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=)")
+_SHELL_META = (";", "&&", "||", "`", "$(", ">", "<", "\n")
+_ALLOWED_PIPE_CMDS = {"jq", "head", "tail", "cat", "base64"}
+
+
+def _is_readonly_gh_api(command: str) -> bool:
+    c = (command or "").strip()
+    if not c or any(tok in c for tok in _SHELL_META):
+        return False
+    segments = [s.strip() for s in c.split("|")]
+    if not segments[0].startswith("gh api "):
+        return False
+    if _WRITE_METHOD.search(segments[0]) or _BODY_FLAG.search(segments[0]):
+        return False
+    for seg in segments[1:]:
+        try:
+            head = shlex.split(seg)[0] if seg else ""
+        except ValueError:
+            return False
+        if head not in _ALLOWED_PIPE_CMDS:
+            return False
+    return True
+
+
+async def gate_tool(tool_name: str, tool_input: dict, context: ToolPermissionContext):
+    if tool_name.startswith("mcp__"):            # UCL / Khoj / Smaran tools are all read-only
+        return PermissionResultAllow()
+    if tool_name == "Bash":
+        cmd = (tool_input or {}).get("command", "")
+        if _is_readonly_gh_api(cmd):
+            return PermissionResultAllow()
+        log.warning("denied Bash command: %s", cmd)
+        return PermissionResultDeny(message="Only read-only `gh api` calls are permitted.")
+    if tool_name == "Read" and str((tool_input or {}).get("file_path", "")).startswith(SKILL_DIR):
+        return PermissionResultAllow()           # the skill's own reference files only
+    if tool_name in ("Task", "Agent") and PIPELINE == "planner-reader" and str((tool_input or {}).get("subagent_type", "")) == "reader":
+        return PermissionResultAllow()           # the Sonnet reader only; no other subagents
+    log.warning("denied tool: %s", tool_name)
+    return PermissionResultDeny(message=f"Tool '{tool_name}' is not allowed; this bot is read-only.")
+
+
+SYSTEM_PROMPT = (
+    "You are Offers Bot, a read-only first-responder bot for Meesho's Offers on-call (offer-platform, "
+    "supplier-optin, meesho-event-service, offer-orchestrator). You run the initial investigation so the "
+    "human on-call starts with numbers. The playbook (dashboards, PromQL, tools, playbooks by question type, the "
+    "output contract) is appended below this prompt; follow its output contract exactly; Read its references/ files "
+    f"under {SKILL_DIR}/offers-oncall/references/ only when the playbook points you there. "
+    "SPEED RULES: issue every tool call that does not depend on another's result in the SAME turn (4-8 calls per turn "
+    "is normal); write no prose between tool calls - one short line at most; for a product_id + supplier_id question "
+    "call pom_snapshot first and only then anything it did not answer; stop investigating when the playbook's checks "
+    "for that question type are done. Metrics first (prometheus_run_query / prometheus_fetch_dashboard via "
+    "UCL), then pods/k8s events, then log patterns, then deploys/config; docs and code (UCL, Smaran) for "
+    "how-does-it-work questions. Label every finding [observed] or [inferred]. Speak like a "
+    "bot: no first person, no 'I can't run this' (put human-only steps under Next checks for on-call as "
+    "commands), no questions back, no pleasantries, no preamble lines like 'Now I have the full picture' - start "
+    "with the verdict. Never markdown tables (Slack shows raw pipes): bullets only. Use field names exactly as "
+    "tools return them. An empty metric result is not zero - resolve it (list label values, try the other metric family, "
+    "confirm the deployable exists) and state the verified fact. Never output a Not checked / Limitations section: close "
+    "every gap with the tools, or disclose a failed tool in one inline line in the section it affects. "
+    "Hard rules: decide up/down from Envoy RPS + errors, "
+    "never from log volume; Elasticsearch lags 5-10 min so a log cliff in the last ~10 min is not an outage; "
+    "DOWN only when RPS collapsed and errors are up or pods are gone. Slack mrkdwn only, no markdown tables. "
+    "Include explore/discover URLs from tool results as evidence; never construct URLs. You have no write "
+    "tools and must never ask for credentials."
+)
+
+
+EFFORT = os.environ.get("OFFERS_BOT_EFFORT", _MAIN.get("effort", "medium"))                       # low|medium|high — thinking + verbosity knob
+THINKING_BUDGET = int(os.environ.get("OFFERS_BOT_THINKING_TOKENS", _MAIN.get("thinking_tokens", 4000)))   # 0 = disable extended thinking between tool calls
+
+PERSONA = ((MODELS.get("persona") or {}).get("role") or "").strip()
+READER_PROMPT = (
+    "You are the READER for Offers Bot: a tool runner, not a writer. The main agent hands you a numbered list of checks "
+    "(tool + exact arguments, or a question shape from the playbook). Run them with the mcp__offers__*, mcp__optin__*, "
+    "mcp__ucl__* and mcp__smaran__* tools; issue every independent call in the same turn; retry a failed tool once, then "
+    "try the alternative source named in the playbook. Return ONLY compact findings, one bullet per check: the exact "
+    "numbers, ids, statuses, IST times and explore/discover URLs from the tool results, each tagged [observed], plus one "
+    "line 'gaps:' naming any check that failed and the error. No verdicts, no prose, no recommendations, no markdown "
+    "tables. Never call a write or delete endpoint; you have none.\n\n===== PLAYBOOK =====\n"
+)
+PLANNER_RULES = (
+    " PIPELINE: you are the PLANNER and WRITER. For anything beyond one or two tool calls, delegate the data gathering: call "
+    "the Task tool with subagent_type='reader' and a numbered list of exact checks (tool + arguments) taken from the playbook "
+    "for this question type; run at most two reader tasks (the second only to close gaps the first reported); do simple "
+    "single lookups (one pom_snapshot, one PromQL) yourself. Then write the answer from the reader's [observed] findings, "
+    "never from memory, following the output contract."
+)
+
+
+def _skill_text() -> str:
+    """The playbook rides in the system prompt (one cached prefix) instead of costing a Read turn per question."""
+    try:
+        with open(os.path.join(SKILL_DIR, "offers-oncall", "SKILL.md"), encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        log.warning("playbook not readable (%s) - falling back to the Read tool", e)
+        return f"(Playbook file missing: read {SKILL_DIR}/offers-oncall/SKILL.md with the Read tool first.)"
+
+
+def build_options() -> ClaudeAgentOptions:
+    os.makedirs(WORK_DIR, exist_ok=True)   # /tmp is wiped on reboot; the CLI refuses a missing cwd
+    thinking = {"type": "disabled"} if THINKING_BUDGET <= 0 else {"type": "enabled", "budget_tokens": THINKING_BUDGET}
+    skill = _skill_text()
+    prompt = SYSTEM_PROMPT + (f" PERSONA: {PERSONA}" if PERSONA else "")
+    agents = None
+    disallowed = ["Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task"]
+    if PIPELINE == "planner-reader":
+        prompt += PLANNER_RULES
+        disallowed = ["Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch"]
+        agents = {"reader": AgentDefinition(
+            description="Runs the declared read-only checks (offers/optin debug tools, UCL metrics/logs, Smaran) and returns compact [observed] findings. Never writes the answer.",
+            prompt=READER_PROMPT + skill,
+            model=READER_MODEL,
+            effort=_READER.get("effort", "medium"),
+            maxTurns=int(_READER.get("max_turns", 30)),
+            disallowedTools=["Write", "Edit", "NotebookEdit", "WebFetch", "WebSearch", "Agent", "Task", "Bash"],
+        )}
+    return ClaudeAgentOptions(
+        system_prompt=prompt + "\n\n===== PLAYBOOK (skills/offers-oncall/SKILL.md) =====\n" + skill,
+        effort=EFFORT,
+        thinking=thinking,
+        agents=agents,
+        mcp_servers=mcp_servers(),
+        permission_mode="default",
+        can_use_tool=gate_tool,
+        disallowed_tools=disallowed,
+        model=MODEL,
+        cwd=WORK_DIR,
+        max_turns=MAX_TURNS,
+        max_budget_usd=MAX_BUDGET_USD,
+        # Only the MCP servers above — never the laptop user's personal claude.ai connectors
+        # (Atlassian, Drive, Superset, …), which otherwise get loaded and slow/break the run.
+        extra_args={"strict-mcp-config": None},
+    )
+
+
+async def answer(question: str, thread_context: str = "", progress=None) -> str:
+    """One Slack question == one agent session.
+
+    ClaudeSDKClient (not query()) because can_use_tool needs the bidirectional control
+    channel to stay open for the whole run; with query() and a one-shot prompt generator
+    the channel closes early and every tool call fails with "Tool permission request
+    failed: Error: Stream closed".
+    """
+    # The final answer is every assistant text block emitted AFTER the last tool call. Keeping only the
+    # last AssistantMessage (as before) truncated multi-part answers to their tail; keeping everything
+    # would include the between-tool narration.
+    final_parts: list[str] = []
+    last_err = None
+    n_tools = 0
+    last_text = ""          # most recent assistant narration, kept for the timeout message
+    started = time.time()
+    # The model has no clock: without this it guesses "now" and queries the wrong window
+    # (first runs used 17:55 IST for a 23:40 IST question). Khoj injects the same line.
+    now_utc = datetime.now(timezone.utc)
+    now_ist = now_utc.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    clock = (f"Current time: {now_ist.strftime('%Y-%m-%d %H:%M')} IST "
+             f"(= {now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')} UTC). Tool time ranges take ISO UTC; "
+             f"'last 15 min' = {(now_utc - timedelta(minutes=15)).strftime('%Y-%m-%dT%H:%M:%SZ')} to "
+             f"{now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}.")
+    prompt = f"{clock}\n\n{question}"
+    if thread_context:
+        prompt = f"{clock}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
+    async def _run() -> None:
+        nonlocal last_err, n_tools, last_text
+        async with ClaudeSDKClient(options=build_options()) as client:
+            await client.query(prompt)
+            async for msg in client.receive_response():
+                if isinstance(msg, AssistantMessage):
+                    has_tool_use = any(type(b).__name__ == "ToolUseBlock" for b in msg.content)
+                    if has_tool_use:
+                        narration = "".join(getattr(b, "text", "") for b in msg.content).strip()
+                        if narration:
+                            last_text = narration
+                        final_parts.clear()          # narration before a tool call is not the answer
+                        for b in msg.content:
+                            if type(b).__name__ == "ToolUseBlock":
+                                n_tools += 1
+                                try:
+                                    arg = json.dumps(getattr(b, "input", {}), ensure_ascii=False)[:160]
+                                except Exception:
+                                    arg = "?"
+                                log.info("tool %d @%ds: %s %s", n_tools, int(time.time() - started), getattr(b, "name", "?"), arg)
+                        if progress is not None:
+                            try:
+                                await progress(n_tools, time.time() - started)
+                            except Exception:        # a failed Slack edit must never kill the answer
+                                log.debug("progress update failed", exc_info=True)
+                    else:
+                        t = "".join(getattr(b, "text", "") for b in msg.content).strip()
+                        if t:
+                            final_parts.append(t)
+                            last_text = t
+                elif isinstance(msg, ResultMessage):
+                    if getattr(msg, "is_error", False):
+                        last_err = getattr(msg, "result", None)
+                    log.info(
+                        "query done: cost_usd=%.4f turns=%s duration_ms=%s",
+                        getattr(msg, "total_cost_usd", 0.0) or 0.0,
+                        getattr(msg, "num_turns", "?"),
+                        getattr(msg, "duration_ms", "?"),
+                    )
+
+    try:
+        # Wall-clock cap: max_turns bounds steps, not time. A hung API/MCP stream (VPN drop) once kept a
+        # question open for 57 min; Slack users should get a timeout line instead.
+        await asyncio.wait_for(_run(), timeout=ANSWER_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        log.error("agent query timed out after %ss", ANSWER_TIMEOUT_S)
+        partial = "\n\n".join(final_parts).strip() or last_text
+        head = ":hourglass: Hit the %d-min cap after %d checks." % (ANSWER_TIMEOUT_S // 60, n_tools)
+        return (head + " Where it got to:\n" + partial + "\n\nRe-ask with the ids above to continue from here."
+                if partial else head + " Nothing conclusive yet. Re-ask with a narrower scope (one pid/sid or one event).")
+    except Exception:
+        log.exception("agent query failed (result_error=%r)", last_err)
+        return ":warning: Something went wrong answering that — try again or ping #offers-tech-only."
+    text = _strip_preamble("\n\n".join(final_parts).strip())
+    return text or "No grounded answer found. Add a service / API / offer id and re-ask, or post in #offers-tech-only."
+
+
+_PREAMBLE = re.compile(r"^(now i have|here (is|are)|here's|i now have|based on (all )?(the|my) (above|findings|investigation))[^\n]*\n+", re.I)
+
+
+def _strip_preamble(text: str) -> str:
+    """Drop chatty first lines like 'Now I have the full picture. Here is the answer:'."""
+    for _ in range(3):
+        new = _PREAMBLE.sub("", text, count=1).lstrip()
+        if new == text:
+            break
+        text = new
+    return text
+
+
+# ---- Slack ----------------------------------------------------------------------------------
+app = AsyncApp(token=os.environ["SLACK_BOT_TOKEN"], request_verification_enabled=False)
+BOT_USER_ID = ""
+_recent: dict[tuple[str, str], float] = {}   # (channel, thread_ts) -> last handled; v0 in-memory dedup
+
+
+def _dedup(channel: str, thread_ts: str) -> bool:
+    now = time.time()
+    for k, t in list(_recent.items()):
+        if now - t > DEDUP_SECONDS:
+            del _recent[k]
+    if (channel, thread_ts) in _recent:
+        return True
+    _recent[(channel, thread_ts)] = now
+    return False
+
+
+def _strip_mentions(text: str) -> str:
+    text = re.sub(r"<@[A-Z0-9]+>", "", text or "")
+    text = text.replace(ONCALL_TAG, "@offers-oncall").strip()
+    if TRIGGER_WORD and text.lower().startswith(TRIGGER_WORD):
+        text = text[len(TRIGGER_WORD):]
+    return text.strip()
+
+
+async def _thread_context(client, channel: str, thread_ts: str, current_ts: str) -> str:
+    try:
+        res = await client.conversations_replies(channel=channel, ts=thread_ts, limit=THREAD_MSGS)
+    except Exception:
+        log.warning("could not fetch thread %s/%s", channel, thread_ts, exc_info=True)
+        return ""
+    lines = []
+    for m in res.get("messages", []):
+        if m.get("ts") == current_ts or m.get("user") == BOT_USER_ID:
+            continue
+        who = m.get("user") or m.get("username") or m.get("bot_id") or "?"
+        lines.append(f"- {who}: {_strip_mentions(m.get('text', ''))}")
+    return "\n".join(lines)
+
+
+async def _handle(event, say, client):
+    channel = event["channel"]
+    if ALLOWED_CHANNELS and channel not in ALLOWED_CHANNELS and event.get("channel_type") != "im":
+        return
+    thread = event.get("thread_ts") or event["ts"]
+    if _dedup(channel, event["ts"]):
+        return
+    question = _strip_mentions(event.get("text", ""))
+    if not question:
+        await say(text="Ask me an offers question — e.g. \"why is offer 123 not visible on product 456?\"", thread_ts=thread)
+        return
+    ack = await say(text=f"{LOADING} looking into it… (usually 1–5 min; progress shows here)", thread_ts=thread)
+    ack_ts = (ack or {}).get("ts") if isinstance(ack, dict) else getattr(ack, "get", lambda k, d=None: None)("ts")
+    last_edit = {"t": time.time()}
+
+    async def progress(n_tools: int, elapsed: float) -> None:
+        # Long escalations run 20-40 tool calls over several minutes; without this the thread looks dead.
+        if not ack_ts or time.time() - last_edit["t"] < PROGRESS_EVERY_S:
+            return
+        last_edit["t"] = time.time()
+        await client.chat_update(channel=channel, ts=ack_ts,
+                                 text=f"{LOADING} still investigating — {n_tools} checks done, {int(elapsed // 60)} min {int(elapsed % 60)} s elapsed…")
+
+    ctx = await _thread_context(client, channel, thread, event["ts"]) if event.get("thread_ts") else ""
+    t0 = time.time()
+    text = await answer(question, ctx, progress=progress)
+    await say(text=to_slack(text), thread_ts=thread)
+    if ack_ts:
+        try:
+            await client.chat_update(channel=channel, ts=ack_ts, text=f":white_check_mark: answered in {int((time.time() - t0) // 60)} min {int((time.time() - t0) % 60)} s")
+        except Exception:
+            log.debug("final ack edit failed", exc_info=True)
+
+
+@app.event("app_mention")                       # "@Offers Bot …" in a channel
+async def on_mention(event, say, client):
+    await _handle(event, say, client)
+
+
+@app.event("message")                           # DMs + @offers-oncall tags in channels
+async def on_message(event, say, client):
+    if event.get("bot_id") or event.get("subtype"):
+        return
+    text = event.get("text", "")
+    if event.get("channel_type") == "im":
+        await _handle(event, say, client)
+        return
+    # Triggers: the @offers-oncall user-group tag (Cails pattern), an @mention of the bot
+    # (also arrives as app_mention when that scope is installed — the dedup on event ts
+    # drops the second copy), or the test trigger word.
+    if (
+        ONCALL_TAG in text
+        or (BOT_USER_ID and f"<@{BOT_USER_ID}>" in text)
+        or (TRIGGER_WORD and text.lower().lstrip().startswith(TRIGGER_WORD))
+    ):
+        await _handle(event, say, client)
+
+
+async def _start_health_server():
+    port = int(os.environ.get("PORT", "8080"))
+    http = web.Application()
+
+    async def health(_req):
+        return web.json_response({"status": "ok", "service": "offers-bot"})
+
+    http.add_routes([web.get("/health", health), web.get("/", health)])
+    runner = web.AppRunner(http)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", port).start()
+    log.info("health server listening on :%s", port)
+
+
+async def main():
+    global BOT_USER_ID
+    os.makedirs(WORK_DIR, exist_ok=True)
+    await _start_health_server()
+    BOT_USER_ID = (await app.client.auth_test())["user_id"]
+    handler = AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
+    log.info("offers-bot starting (Socket Mode); model=%s mcps=%s group=%s", MODEL, list(mcp_servers()), ONCALL_GROUP_ID)
+    await handler.start_async()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

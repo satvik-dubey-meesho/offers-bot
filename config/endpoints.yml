@@ -1,0 +1,256 @@
+# Debug endpoints the Offers Bot may call — ONE declaration, served two ways: in-process MCP tools inside the bot
+# (mcp__offers__* / mcp__optin__*) and the standalone streamable-HTTP MCP on the VM (:8091/mcp). offers_tools.py reads
+# this file at start-up; edit it, push, and the VM sync job restarts both services. GET routes only — DELETE/POST debug
+# routes (cache purge, POM edits, cohort writes, MQ produce, opt-in processing) are deliberately absent.
+#
+# Schema (per tool):
+#   description: shown to the model — say what it answers and when to use it
+#   params:      name -> {type, required, default, values, max, required_if: {param: value}}
+#                types: int | int_list | offer_id | user_id | token | enum | bool | size | str
+#   derive:      name -> {from: <param>, map: {value: segment}}   (path segments computed from a param)
+#   path:        "/route/{param}"  or  {by: <param>, <value>: "/route", default: "/route"}
+#   query:       {query_name: param_name, ...}   (only these go on the query string)
+#   any_of:      [[a, b]]  at least one of each group must be given
+#   post:        a code hook applied to the response (zk_grep)
+#   composite:   a code function that replaces the HTTP call (pom_snapshot)
+version: 1
+
+services:
+  offers:
+    base_url_env: OFFERS_DEBUG_BASE_URL
+    default_base_url: http://offer-platform-go-http.prd.meesho.int
+    headers_env: OFFERS_DEBUG_HEADERS
+    timeout_env: OFFERS_DEBUG_TIMEOUT_S
+    source: offer-platform-go/internal/controller/debug/debug_controller.go (/debug/code/*, outside the client-id middleware)
+    tools:
+      pom_snapshot:
+        description: >-
+          START HERE for any product_id + supplier_id question. ONE call returns the POM row across
+          currentvalid/service/cache/db, every mapped offer's details (service+db) and base template, NDP upcoming,
+          the offers' events with modified_time_slots, the ZK remap/kill-switch keys, and a computed comparison
+          (currently valid ids, status per offer, cache-vs-DB timeslot diff with a remapping verdict hint, why nothing
+          is valid now). Every time is also given in IST with LIVE/UPCOMING/ENDED. Replaces 8-12 separate calls.
+          include_raw=true adds the raw tier payloads. Read-only.
+        composite: pom_snapshot
+        params:
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          include_raw: {type: bool, default: "false"}
+      offer_details:
+        description: >-
+          Offer details by offer id (UUID or composite id). tier=service (what offerfetch sees), cache (mCache only),
+          db (Scylla only). Compare tiers; cache≠DB timeslots is usually sale-date remapping by design. Read-only.
+        params:
+          id: {type: offer_id, required: true}
+          tier: {type: enum, values: [service, cache, db], default: service}
+        path:
+          by: tier
+          service: /debug/code/offerdetails/{id}
+          cache: /debug/code/offerdetails/cache/{id}
+          db: /debug/code/offerdetails/db/{id}
+      base_offer_details:
+        description: Base offer details (the shared template an offer points at) by id. tier=service|localcache|db. Read-only.
+        params:
+          id: {type: offer_id, required: true}
+          tier: {type: enum, values: [service, localcache, db], default: service}
+        path:
+          by: tier
+          service: /debug/code/offerdetails/base/{id}
+          localcache: /debug/code/offerdetails/base/localcache/{id}
+          db: /debug/code/offerdetails/base/db/{id}
+      decode_composite_offer_id:
+        description: Decode a composite offer id into its parts. Read-only.
+        params:
+          id: {type: offer_id, required: true}
+        path: /debug/code/extract/composite-offer-id/{id}
+      product_supplier_offers:
+        description: >-
+          Offers mapped to a (product_id, supplier_id) — the POM row. tier=currentvalid (offers whose slot is active
+          NOW, keyed start#end), service, cache (mCache + TTL ms), cache_entity, db (Scylla), db_entity (raw entity +
+          domain). Prefer pom_snapshot; use this for one tier only. Read-only.
+        params:
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          tier: {type: enum, values: [currentvalid, service, cache, cache_entity, db, db_entity], default: currentvalid}
+        path:
+          by: tier
+          service: /debug/code/productsupplier/{product_id}/{supplier_id}
+          currentvalid: /debug/code/productsupplier/currentvalidofferids/{product_id}/{supplier_id}
+          cache: /debug/code/productsupplier/cache/{product_id}/{supplier_id}
+          cache_entity: /debug/code/productsupplier/cache/entity/{product_id}/{supplier_id}
+          db: /debug/code/productsupplier/db/{product_id}/{supplier_id}
+          db_entity: /debug/code/productsupplier/db/entity/{product_id}/{supplier_id}
+      inventory_redemption_count:
+        description: Redemption count for inventory-capped offers for (product_id, supplier_id, offer_id). Read-only.
+        params:
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          offer_id: {type: offer_id, required: true}
+        path: /debug/code/productsupplier/inventory-redemption/{product_id}/{supplier_id}/{offer_id}
+      upcoming_ndp_offers:
+        description: Upcoming NDP offers for (product_id, supplier_id) from the NDP_FUTURE zset with look-ahead window and visible_now per member. Read-only.
+        params:
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /debug/code/ndp/upcoming/cache/{product_id}/{supplier_id}
+      user_product_supplier_offers:
+        description: User-specific offers for (user_id, product_id, supplier_id). tier=service|cache|db. Read-only.
+        params:
+          user_id: {type: user_id, required: true}
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          tier: {type: enum, values: [service, cache, db], default: service}
+        path:
+          by: tier
+          service: /debug/code/userproductsupplier/{user_id}/{product_id}/{supplier_id}
+          cache: /debug/code/userproductsupplier/cache/{user_id}/{product_id}/{supplier_id}
+          db: /debug/code/userproductsupplier/db/{user_id}/{product_id}/{supplier_id}
+      user_offers:
+        description: USER-construct offers for a user_id. tier=service|currentvalid|cache|db. Read-only.
+        params:
+          user_id: {type: user_id, required: true}
+          tier: {type: enum, values: [service, currentvalid, cache, db], default: service}
+        path:
+          by: tier
+          service: /debug/code/users/{user_id}
+          currentvalid: /debug/code/users/currentvalidofferids/{user_id}
+          cache: /debug/code/users/cache/{user_id}
+          db: /debug/code/users/db/{user_id}
+      construct_offers:
+        description: Offers for construct=productbrand (key=product_id) or paymentmethod (key=pm_id). tier=currentvalid|cache|db. Read-only.
+        params:
+          construct: {type: enum, values: [productbrand, paymentmethod], required: true}
+          key: {type: int, required: true}
+          tier: {type: enum, values: [currentvalid, cache, db], default: currentvalid}
+        derive:
+          tier_seg: {from: tier, map: {cache: cache, db: db, currentvalid: currentvalidofferids}}
+        path: /debug/code/{construct}/{tier_seg}/{key}
+      audience_offers:
+        description: >-
+          Audience data: mode=active (active audience ids for user_context anonymous|logged_in; tier=service|cache|
+          localcache), offerids (offer ids for comma-separated audience ids), ab (AB audience ids for user_id). Read-only.
+        params:
+          mode: {type: enum, values: [active, offerids, ab], default: active}
+          user_context: {type: enum, values: [anonymous, logged_in], default: logged_in}
+          ids: {type: int_list, required_if: {mode: offerids}}
+          user_id: {type: user_id, required_if: {mode: ab}}
+          tier: {type: enum, values: [service, cache, localcache], default: service}
+        derive:
+          seg: {from: tier, map: {service: "", cache: "cache/", localcache: "localcache/"}}
+        path:
+          by: mode
+          active: /debug/code/audience/active/{seg}{user_context}
+          offerids: /debug/code/audience/offerids/{seg}{user_context}
+          ab: /debug/code/ab/{user_context}/{user_id}
+        query:
+          ids: ids
+      events:
+        description: >-
+          Sale/program events as offer-platform sees them: mode=active, fetch (re-fetch from event-service), byid
+          (legacy + Go + cached copies of one event id, with programs and modified_time_slots). Read-only.
+        params:
+          mode: {type: enum, values: [active, fetch, byid], default: active}
+          id: {type: token, required_if: {mode: byid}}
+        path:
+          by: mode
+          active: /debug/code/events/active
+          fetch: /debug/code/events/fetch
+          byid: /debug/code/events/{id}
+      zk_config:
+        description: >-
+          offer-platform-go's dynamic (ZooKeeper) config. Default grep keeps kill switches, event/remap/slot,
+          redemption, disable and timeout keys; pass grep='' for everything or your own regex over dotted key paths. Read-only.
+        params:
+          grep: {type: str, default: "kill|event|remap|slot|redemption|disable|timeout|fetchFilter"}
+        path: /debug/code/zk
+        post: zk_grep
+
+  optin:
+    base_url_env: OPTIN_DEBUG_BASE_URL
+    default_base_url: http://supplier-optin-panel.prd.meesho.int
+    headers_env: OFFERS_DEBUG_HEADERS
+    timeout_env: OFFERS_DEBUG_TIMEOUT_S
+    source: supplier-optin-go docs/api-reference/debug*/flow.md (/debug/*, app.enable_debug_routes; served by supplier-optin-panel in prd)
+    tools:
+      optin_task:
+        description: >-
+          supplier-optin-go task row by task_id from MySQL optin_db (status PENDING/PLANNING/PLAN_READY/PUBLISHED/
+          IN_PROGRESS/COMPLETED/FAILED, type, metadata, flow_identifier). work_units=true lists its work units
+          (completed vs total). Read-only.
+        params:
+          task_id: {type: int, required: true}
+          work_units: {type: bool, default: "false"}
+        path:
+          by: work_units
+          "true": /debug/task/{task_id}/work-units
+          default: /debug/task/{task_id}
+      optin_input_discounts:
+        description: >-
+          Raw input-discount rows from Scylla supplier_event_product_discounts_v2 — what the supplier submitted before
+          offers were created. Needs supplier_id, event_id (the sale/event id, not the opt-in id) and product_ids
+          (comma-separated). Returns product_discount_inputs keyed by product id ({} = nothing submitted). Read-only.
+        params:
+          supplier_id: {type: int, required: true}
+          event_id: {type: int, required: true}
+          product_ids: {type: int_list, required: true}
+        path: /debug/scylla-repo-input-discount-details
+        query: {supplier_id: supplier_id, event_id: event_id, product_ids: product_ids}
+      optin_pdr_recommendations:
+        description: Product-discount-recommendation (PDR) rows from Scylla for supplier_id and product_ids (comma-separated). Read-only.
+        params:
+          supplier_id: {type: int, required: true}
+          product_ids: {type: int_list, required: true}
+        path: /debug/product-discount-recommendations
+        query: {supplier_id: supplier_id, product_ids: product_ids}
+      optin_enrichment:
+        description: >-
+          Run the product-enrichment debug view for (optin_id, supplier_id[, view_type]) — the enriched product list the
+          panel would show (pAmp prices BRP/PRP, eligibility). Slow-ish (reads ES + pAmp). Read-only.
+        params:
+          optin_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          view_type: {type: enum, values: [PARTICIPATED, ELIGIBLE, ALL], default: PARTICIPATED}
+        path: /debug/enrichment
+        query: {optin_id: optin_id, entity-id: supplier_id, view_type: view_type}
+      optin_supplier_products:
+        description: >-
+          Supplier-product documents from mSearch/ES for supplier_id and/or optin_id, optionally program_id /
+          exclude_program_id / valid=true|false, size (≤100), cursor. Shows which products are enrolled/valid in an
+          opt-in. Read-only.
+        params:
+          supplier_id: {type: int}
+          optin_id: {type: int}
+          program_id: {type: int}
+          exclude_program_id: {type: int}
+          valid: {type: enum, values: ["true", "false"]}
+          size: {type: size, max: 100, default: "20"}
+          cursor: {type: token}
+        any_of: [[supplier_id, optin_id]]
+        path: /debug/supplier-product/fetch
+        query: {supplier_id: supplier_id, optin_id: optin_id, program_id: program_id, exclude_program_id: exclude_program_id, valid: valid, size: size, cursor: cursor}
+      optin_supplier_product_count:
+        description: Count of supplier-product documents for (supplier_id, optin_id[, program_id]). Read-only.
+        params:
+          supplier_id: {type: int, required: true}
+          optin_id: {type: int, required: true}
+          program_id: {type: int}
+        path: /debug/supplier-product/count
+        query: {supplier_id: supplier_id, optin_id: optin_id, program_id: program_id}
+      optin_eligible_vs_participated:
+        description: Eligible vs participated supplier-product counts for (supplier_id, program_id[, optin_id]). Read-only.
+        params:
+          supplier_id: {type: int, required: true}
+          program_id: {type: int, required: true}
+          optin_id: {type: int}
+        path: /debug/supplier-product/count-eligible-participated
+        query: {supplier_id: supplier_id, program_id: program_id, optin_id: optin_id}
+      optin_supplier_product_aggregate:
+        description: >-
+          Terms aggregation over supplier-product documents: fields=comma-separated ES fields (e.g.
+          category,valid,sscat_id) for supplier_id and/or optin_id. Read-only.
+        params:
+          fields: {type: token_list, required: true}
+          supplier_id: {type: int}
+          optin_id: {type: int}
+        path: /debug/supplier-product/aggregate
+        query: {fields: fields, supplier_id: supplier_id, optin_id: optin_id}
