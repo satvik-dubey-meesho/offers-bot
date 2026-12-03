@@ -203,6 +203,37 @@ services:
           channel: {type: str, required: true}
           hours: {type: int, default: "6"}
           limit: {type: int, default: "30"}
+      kibana_errors:
+        description: >-
+          READ the Kibana logs and say what the errors ARE. For a deployable and window (minutes back) it groups the
+          ERROR (or WARN/any) lines by pattern, pulls real sample lines for the top patterns, and returns per error:
+          `what` (plain words: which dependency — mCache/Dragonfly, Scylla, AB, MQ, gRPC/HTTP upstream — which
+          failure — i/o timeout, context deadline, HTTP 4xx/5xx, empty, panic — the fallback the code takes, known
+          noise or not, and today vs the same window yesterday), the exact message, pods, trace ids, the source line
+          that logs it (repo/path:line), a Kibana link for exactly that pattern and the dependency's dashboards.
+          Call it on every health / 5xx / latency / "what's erroring" / "what does this error mean" question
+          (offer-platform, offer-platform-go-http, offer-platform-go-consumer, supplier-optin-worker, …). `query`
+          narrows to a KQL filter (a message phrase in quotes, or trace_id: "…").
+        composite: kibana_errors
+        params:
+          deployable: {type: str, default: "offer-platform"}
+          minutes: {type: int, default: "15"}
+          level: {type: str, default: "ERROR"}
+          top: {type: int, default: "3"}
+          query: {type: str, default: ""}
+      kibana_logs:
+        description: >-
+          Raw Kibana log lines (IST time, pod, trace id, message) for a deployable, window and KQL filter — to read
+          what a specific request or error actually logged. `query='trace_id: "<id>"'` follows one request across the
+          service; a quoted phrase finds a message; level ERROR/WARN/INFO/any. Returns the Kibana link for exactly
+          that search. Use kibana_errors first for "what is erroring"; this one for the details of one thing.
+        composite: kibana_logs
+        params:
+          deployable: {type: str, default: "offer-platform"}
+          query: {type: str, default: ""}
+          minutes: {type: int, default: "15"}
+          level: {type: str, default: "any"}
+          max_logs: {type: int, default: "10"}
   optin:
     base_url_env: OPTIN_DEBUG_BASE_URL
     default_base_url: http://supplier-optin-panel.prd.meesho.int

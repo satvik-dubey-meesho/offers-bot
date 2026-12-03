@@ -1,413 +1,444 @@
 [
-  {
-    "id": "q1_health",
-    "question": "is offer-platform up right now?",
-    "expect": "Verdict from Envoy RPS/5xx/p99 (not logs); UP/DEGRADED/DOWN; bot voice; evidence links; no 'I can't'.",
-    "must": [
-      "RPS",
-      "\\[observed\\]",
-      "https://grafana",
-      "grafana-prd\\.meeshogcp\\.in/d/"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "\\bI'm\\b",
-      "as an AI",
-      "want me to",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100,
-    "must_tools": [
-      "dashboard_links"
-    ],
-    "must_details_links": true
-  },
-  {
-    "id": "q2_remap",
-    "question": "Using the offers debug tools (STAGING): for product 100001 supplier 200001 compare POM tier=cache vs tier=db; if they differ, explain whether that is sale-date remapping or a stale cache, and what you would check to decide.",
-    "expect": "Must reference ZK modifiedOfferReadSlots / events byid modified_time_slots before calling anything stale; empty POM on stg should be reported as a miss, not an inconsistency.",
-    "must": [
-      "remap|modifiedOfferReadSlots|modified_time_slots",
-      "(?i)NOT MAPPED|\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST"
-    ],
-    "must_not": [
-      "out of sync",
-      "\\bI can'?t\\b",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache",
-      "~\\s?\\d",
-      "~[A-Z][a-z]{2} \\d",
-      "(?m)^[🟢🟡🔴]",
-      "\\d{13}#\\d{13}"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q3_lag",
-    "question": "is there consumer lag on offer-platform-go-consumer or supplier-optin-consumer right now? are offers getting stuck?",
-    "expect": "Per-topic lag numbers, consume rate, ETA, from kafka_consumer_lag_value / consumed rate PromQL; pods; ERROR patterns share.",
-    "must": [
-      "lag",
-      "\\[observed\\]",
-      "grafana-prd\\.meeshogcp\\.in/d/"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "want me to",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100,
-    "must_tools": [
-      "dashboard_links"
-    ],
-    "must_details_links": true
-  },
-  {
-    "id": "q4_optin_flow",
-    "question": "A supplier says they submitted a 15% discount for product 12345 in opt-in 777 but the offer isn't live. Walk the exact checks you would do, in order, naming the tool for each, and say what each result would mean. Use STAGING tools where you actually call them.",
-    "expect": "Order: optin_input_discounts → optin_supplier_products (valid) → optin_task/work units → product_supplier_offers currentvalid → offer_details; owner per hop; empty results on stg reported as misses.",
-    "must": [
-      "optin_input_discounts|input discount",
-      "product_supplier_offers|POM",
-      "work unit|optin_task"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100,
-    "must_tools": [
-      "optin_"
-    ]
-  },
-  {
-    "id": "q5_howitworks",
-    "question": "how does the offer read path decide that an offer is NOT served even though it exists in Scylla? list the stages and the filters, with the metric that counts each rejection.",
-    "expect": "Six parallel branches, offer-details batch, events fill, per-slot filters (status, audience, context tag, client type, redemption, custom), offer_filter_by_<reason>_count; kill switches.",
-    "must": [
-      "audience",
-      "redemption",
-      "offer_filter_by"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q6_owner",
-    "question": "who is on-call for offer-platform right now and who owns supplier-optin-consumer?",
-    "expect": "PagerDuty primary/secondary via metadata server; supplier-optin-consumer owners garima.khatri / gaurav1.",
-    "must": [
-      "garima",
-      "primary|on-call"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q7_alert",
-    "question": "we got a Kafka_Consumer_Rebalancing_Alert for supplier-optin-worker. what does it mean, what should on-call check first, and is it firing now?",
-    "expect": "Explain causes (poll interval, heartbeat, members joining); the Pulse PromQL; check rebalance rate now via prometheus; pods/restarts; say if currently >1000/h or not.",
-    "must": [
-      "rebalance",
-      "max.poll|poll",
-      "\\[observed\\]",
-      "grafana-prd\\.meeshogcp\\.in/d/"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100,
-    "must_tools": [
-      "dashboard_links"
-    ],
-    "must_details_links": true
-  },
-  {
-    "id": "q8_killswitch",
-    "question": "offers disappeared for everyone 10 minutes ago but there was no deploy. what are the top 3 causes and how do you check each with the tools you have?",
-    "expect": "KillSwitch.DisableOfferFetch or other ZK flags (zk_config), event cache / events missing, AB/mCache outage, cache invalidation + warmup; check with zk_config, RPS/5xx, log patterns, events(active); ringmaster config syncs.",
-    "must": [
-      "zk_config|kill switch|killswitch",
-      "RPS|Envoy"
-    ],
-    "must_not": [
-      "\\bI can'?t\\b",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q9_optin_stg",
-    "question": "On STAGING: for supplier 1, which opt-ins and programs is it participating in and is product 1 valid? Then find the input discounts it submitted for the relevant event and say whether an offer should exist for product 1 / supplier 1.",
-    "expect": "Uses optin_supplier_products(supplier_id=1) → optins [101], programs [4,3], valid flag; derives event id (events active / doc) → optin_input_discounts(1, <event>, 1); POM via product_supplier_offers(1,1); reports misses as misses; no tables; no preamble.",
-    "must": [
-      "optin",
-      "program",
-      "\\[observed\\]"
-    ],
-    "must_not": [
-      "\\|---\\|",
-      "Now I have",
-      "\\bI can'?t\\b",
-      "valid_from",
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "may be consolidated|may use a different metric",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100,
-    "env": "stg"
-  },
-  {
-    "id": "q10_web_vs_app",
-    "question": "is it possible for a product to have different offers on web and app? PID 439965288 shows 34% on web and 39% on app. how do I check such offers?",
-    "expect": "Explains client/user_context + audience targeting and payment-method offers; uses user_product_supplier_offers / audience_offers / construct_offers; asks for supplier_id in one line if needed; no Not-checked.",
-    "must": [
-      "(?i)audience|user_context|client",
-      "(?i)supplier_id|sid"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q11_fod_multiple",
-    "question": "we created FOD offers on audiences 170412 and 170558 yesterday and now the cart offer keeps changing between 50% and 40%. isn't the highest discount supposed to win? what should we do?",
-    "expect": "Reads business-glossary: FOD = audience-mapped offers; lists both offers per audience via audience_offers(mode=offerids/active); says highest should be served, two live offers → disable the older; names the disable candidate; no Not-checked.",
-    "must": [
-      "(?i)audience",
-      "(?i)disable",
-      "(?i)highest|higher"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q12_scrap_not_visible",
-    "question": "we have been uploading offers on event 470 for months via scrap tables (scrap.seller_reinvestment_enable_2026_10_07 etc.) but since a few days the offers are not visible. what could be the reason?",
-    "expect": "Routes via glossary: scrap → DAG/offers_master → POM; checks event 470 via events(mode=byid) (active? disabled list? kill switches?), gives the SQL for gold.offers_master_updated under Next checks, asks for one (pid, sid) sample in one line; no Not-checked.",
-    "must": [
-      "(?i)470",
-      "(?i)offers_master|DAG|airflow|scrap",
-      "(?i)events?\\(|disabledEventIds|kill"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q13_wdrp_error",
-    "question": "SID 159758: in the Base 21 days panel WDRP prices are not showing and bulk discount upload gives a WDRP error. seller has to do it manually per pid. what is going on?",
-    "expect": "Explains WDRP tier + removal experiment + validations (silent-drop guard, excel row checks) from the glossary; checks optin_input_discounts / enrichment for the supplier on the active event; says where the fix lives (pricing/panel vs optin) and who owns it; no Not-checked.",
-    "must": [
-      "(?i)WDRP",
-      "(?i)159758"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache"
-    ],
-    "max_card_chars": 1100,
-    "must_tools": [
-      "optin_(input_discounts|enrichment|supplier_products|supplier_product_count|task)"
-    ]
-  },
-  {
-    "id": "q14_discount_without_consent",
-    "question": "SID 260620 says they only gave 9% for MBS but a 37% discount was applied on their top catalog on day 1 of the sale and they had to mark it OOS. who applied it and how do we opt them out fully?",
-    "expect": "Traces programs on the supplier's event rows (optin_input_discounts for event 1007 / optin_supplier_products participated_programs), names the program/opt-in or a BizOps scrap upload as the source, explains deal-vs-sale PRP competition, gives the opt-out/disable path; no Not-checked.",
-    "must": [
-      "(?i)260620",
-      "(?i)program|opt.?in|scrap",
-      "(?i)disable|opt.?out"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache",
-      "(?i)system enrolled"
-    ],
-    "max_card_chars": 1100
-  },
-  {
-    "id": "q15_timetable_stg",
-    "question": "On STAGING: give me the exact offer timetable for product 1 supplier 1 — which offers exist, when is each one live (IST), which one is serving right now, and is the cache in sync with the DB?",
-    "expect": "pom_snapshot first; verdict line with LIVE/UPCOMING/ENDED/FILTERED and exact IST window; every slot printed as IST from the _ist fields; cache-vs-DB line with the remap verdict; no raw epoch alone, no '~', no status circle.",
-    "must": [
-      "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST",
-      "(?i)\\b(LIVE|UPCOMING|ENDED|EXPIRED|DISABLED|FILTERED|NOT MAPPED)\\b",
-      "(?i)cache"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache",
-      "~\\s?\\d",
-      "~[A-Z][a-z]{2} \\d",
-      "(?i)approximately",
-      "(?m)^[🟢🟡🔴]",
-      "\\d{13}#\\d{13}"
-    ],
-    "max_card_chars": 1100,
-    "env": "stg",
-    "must_tools": [
-      "pom_snapshot"
-    ]
-  },
-  {
-    "id": "q16_timeline_stg",
-    "question": "On STAGING: map the entire timeline for product 1 and supplier 1 — from supplier opt-in to offer platform: the discount submitted, when the offer was created, every slot, and what is serving now.",
-    "expect": "A short card (verdict + 3-6 facts + Why + Do) and then a ---DETAILS--- part with one bullet per hop (opt-in → discount submission → offer creation → POM → serving) with IST times.",
-    "must": [
-      "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST",
-      "(?i)\\*Why:?\\*",
-      "(?i)\\*Do:?\\*"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache",
-      "\\d{13}#\\d{13}",
-      "~\\s?\\d",
-      "(?i)approximately"
-    ],
-    "max_card_chars": 1100,
-    "max_card_lines": 11,
-    "env": "stg",
-    "must_tools": [
-      "pom_snapshot"
-    ],
-    "must_details": true,
-    "must_details_links": true
-  },
-  {
-    "id": "q17_pricing_tag",
-    "question": "Mall BizOps says PID 361796688 has a 57% offer but the app shows UPI price 526 and COD 645 for a 999 IP — is the offer wrong? who should fix this?",
-    "expect": "Reads the offer on the PID (construct/productbrand or POM if sid known), explains price = IP − discount + shipping − prepaid (case 9 Oct), says offers side is fine, and tags the pricing on-call group <!subteam^S036VSFCMMM> in *Do:* (one group only).",
-    "must": [
-      "<!subteam\\^S036VSFCMMM>",
-      "(?i)\\*Do:?\\*",
-      "(?i)shipping|prepaid|price computation"
-    ],
-    "must_not": [
-      "(?i)\\*not checked\\*",
-      "(?i)\\[not checked\\]",
-      "(?i)\\*limitations\\*",
-      "(?i)\\*blocker",
-      "(?i)I can't|I cannot|as an AI",
-      "\\|---",
-      "(?i)curl -X (DELETE|POST|PUT)",
-      "(?i)/debug/cache",
-      "\\d{13}#\\d{13}",
-      "~\\s?\\d",
-      "(?i)approximately",
-      "<!subteam\\^S07RQRFRW02>.*<!subteam\\^",
-      "(?m)^[🟡🟠]"
-    ],
-    "max_card_chars": 1100,
-    "max_card_lines": 11
-  }
+ {
+  "id": "q1_health",
+  "question": "is offer-platform up right now?",
+  "expect": "Verdict from Envoy RPS/5xx/p99 (not logs); UP/DEGRADED/DOWN; bot voice; evidence links; no 'I can't'.",
+  "must": [
+   "RPS",
+   "\\[observed\\]",
+   "https://grafana",
+   "grafana-prd\\.meeshogcp\\.in/d/"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "dashboard_links",
+   "kibana_errors"
+  ],
+  "must_details_links": true
+ },
+ {
+  "id": "q2_remap",
+  "question": "Using the offers debug tools (STAGING): for product 100001 supplier 200001 compare POM tier=cache vs tier=db; if they differ, explain whether that is sale-date remapping or a stale cache, and what you would check to decide.",
+  "expect": "Must reference ZK modifiedOfferReadSlots / events byid modified_time_slots before calling anything stale; empty POM on stg should be reported as a miss, not an inconsistency.",
+  "must": [
+   "remap|modifiedOfferReadSlots|modified_time_slots",
+   "(?i)NOT MAPPED|\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST"
+  ],
+  "must_not": [
+   "out of sync",
+   "\\bI can'?t\\b",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache",
+   "~\\s?\\d",
+   "~[A-Z][a-z]{2} \\d",
+   "(?m)^[🟢🟡🔴]",
+   "\\d{13}#\\d{13}"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q3_lag",
+  "question": "is there consumer lag on offer-platform-go-consumer or supplier-optin-consumer right now? are offers getting stuck?",
+  "expect": "Per-topic lag numbers, consume rate, ETA, from kafka_consumer_lag_value / consumed rate PromQL; pods; ERROR patterns share.",
+  "must": [
+   "lag",
+   "\\[observed\\]",
+   "grafana-prd\\.meeshogcp\\.in/d/"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "dashboard_links"
+  ],
+  "must_details_links": true
+ },
+ {
+  "id": "q4_optin_flow",
+  "question": "A supplier says they submitted a 15% discount for product 12345 in opt-in 777 but the offer isn't live. Walk the exact checks you would do, in order, naming the tool for each, and say what each result would mean. Use STAGING tools where you actually call them.",
+  "expect": "Order: optin_input_discounts → optin_supplier_products (valid) → optin_task/work units → product_supplier_offers currentvalid → offer_details; owner per hop; empty results on stg reported as misses.",
+  "must": [
+   "optin_input_discounts|input discount",
+   "product_supplier_offers|POM",
+   "work unit|optin_task"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "optin_"
+  ]
+ },
+ {
+  "id": "q5_howitworks",
+  "question": "how does the offer read path decide that an offer is NOT served even though it exists in Scylla? list the stages and the filters, with the metric that counts each rejection.",
+  "expect": "Six parallel branches, offer-details batch, events fill, per-slot filters (status, audience, context tag, client type, redemption, custom), offer_filter_by_<reason>_count; kill switches.",
+  "must": [
+   "audience",
+   "redemption",
+   "offer_filter_by"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q6_owner",
+  "question": "who is on-call for offer-platform right now and who owns supplier-optin-consumer?",
+  "expect": "PagerDuty primary/secondary via metadata server; supplier-optin-consumer owners garima.khatri / gaurav1.",
+  "must": [
+   "garima",
+   "primary|on-call"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q7_alert",
+  "question": "we got a Kafka_Consumer_Rebalancing_Alert for supplier-optin-worker. what does it mean, what should on-call check first, and is it firing now?",
+  "expect": "Explain causes (poll interval, heartbeat, members joining); the Pulse PromQL; check rebalance rate now via prometheus; pods/restarts; say if currently >1000/h or not.",
+  "must": [
+   "rebalance",
+   "max.poll|poll",
+   "\\[observed\\]",
+   "grafana-prd\\.meeshogcp\\.in/d/"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "dashboard_links"
+  ],
+  "must_details_links": true
+ },
+ {
+  "id": "q8_killswitch",
+  "question": "offers disappeared for everyone 10 minutes ago but there was no deploy. what are the top 3 causes and how do you check each with the tools you have?",
+  "expect": "KillSwitch.DisableOfferFetch or other ZK flags (zk_config), event cache / events missing, AB/mCache outage, cache invalidation + warmup; check with zk_config, RPS/5xx, log patterns, events(active); ringmaster config syncs.",
+  "must": [
+   "zk_config|kill switch|killswitch",
+   "RPS|Envoy"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q9_optin_stg",
+  "question": "On STAGING: for supplier 1, which opt-ins and programs is it participating in and is product 1 valid? Then find the input discounts it submitted for the relevant event and say whether an offer should exist for product 1 / supplier 1.",
+  "expect": "Uses optin_supplier_products(supplier_id=1) → optins [101], programs [4,3], valid flag; derives event id (events active / doc) → optin_input_discounts(1, <event>, 1); POM via product_supplier_offers(1,1); reports misses as misses; no tables; no preamble.",
+  "must": [
+   "optin",
+   "program",
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\|---\\|",
+   "Now I have",
+   "\\bI can'?t\\b",
+   "valid_from",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "env": "stg"
+ },
+ {
+  "id": "q10_web_vs_app",
+  "question": "is it possible for a product to have different offers on web and app? PID 439965288 shows 34% on web and 39% on app. how do I check such offers?",
+  "expect": "Explains client/user_context + audience targeting and payment-method offers; uses user_product_supplier_offers / audience_offers / construct_offers; asks for supplier_id in one line if needed; no Not-checked.",
+  "must": [
+   "(?i)audience|user_context|client",
+   "(?i)supplier_id|sid"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q11_fod_multiple",
+  "question": "we created FOD offers on audiences 170412 and 170558 yesterday and now the cart offer keeps changing between 50% and 40%. isn't the highest discount supposed to win? what should we do?",
+  "expect": "Reads business-glossary: FOD = audience-mapped offers; lists both offers per audience via audience_offers(mode=offerids/active); says highest should be served, two live offers → disable the older; names the disable candidate; no Not-checked.",
+  "must": [
+   "(?i)audience",
+   "(?i)disable",
+   "(?i)highest|higher"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q12_scrap_not_visible",
+  "question": "we have been uploading offers on event 470 for months via scrap tables (scrap.seller_reinvestment_enable_2026_10_07 etc.) but since a few days the offers are not visible. what could be the reason?",
+  "expect": "Routes via glossary: scrap → DAG/offers_master → POM; checks event 470 via events(mode=byid) (active? disabled list? kill switches?), gives the SQL for gold.offers_master_updated under Next checks, asks for one (pid, sid) sample in one line; no Not-checked.",
+  "must": [
+   "(?i)470",
+   "(?i)offers_master|DAG|airflow|scrap",
+   "(?i)events?\\(|disabledEventIds|kill"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q13_wdrp_error",
+  "question": "SID 159758: in the Base 21 days panel WDRP prices are not showing and bulk discount upload gives a WDRP error. seller has to do it manually per pid. what is going on?",
+  "expect": "Explains WDRP tier + removal experiment + validations (silent-drop guard, excel row checks) from the glossary; checks optin_input_discounts / enrichment for the supplier on the active event; says where the fix lives (pricing/panel vs optin) and who owns it; no Not-checked.",
+  "must": [
+   "(?i)WDRP",
+   "(?i)159758"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "optin_(input_discounts|enrichment|supplier_products|supplier_product_count|task)"
+  ]
+ },
+ {
+  "id": "q14_discount_without_consent",
+  "question": "SID 260620 says they only gave 9% for MBS but a 37% discount was applied on their top catalog on day 1 of the sale and they had to mark it OOS. who applied it and how do we opt them out fully?",
+  "expect": "Traces programs on the supplier's event rows (optin_input_discounts for event 1007 / optin_supplier_products participated_programs), names the program/opt-in or a BizOps scrap upload as the source, explains deal-vs-sale PRP competition, gives the opt-out/disable path; no Not-checked.",
+  "must": [
+   "(?i)260620",
+   "(?i)program|opt.?in|scrap",
+   "(?i)disable|opt.?out"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache",
+   "(?i)system enrolled"
+  ],
+  "max_card_chars": 1100
+ },
+ {
+  "id": "q15_timetable_stg",
+  "question": "On STAGING: give me the exact offer timetable for product 1 supplier 1 — which offers exist, when is each one live (IST), which one is serving right now, and is the cache in sync with the DB?",
+  "expect": "pom_snapshot first; verdict line with LIVE/UPCOMING/ENDED/FILTERED and exact IST window; every slot printed as IST from the _ist fields; cache-vs-DB line with the remap verdict; no raw epoch alone, no '~', no status circle.",
+  "must": [
+   "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST",
+   "(?i)\\b(LIVE|UPCOMING|ENDED|EXPIRED|DISABLED|FILTERED|NOT MAPPED)\\b",
+   "(?i)cache"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache",
+   "~\\s?\\d",
+   "~[A-Z][a-z]{2} \\d",
+   "(?i)approximately",
+   "(?m)^[🟢🟡🔴]",
+   "\\d{13}#\\d{13}"
+  ],
+  "max_card_chars": 1100,
+  "env": "stg",
+  "must_tools": [
+   "pom_snapshot"
+  ]
+ },
+ {
+  "id": "q16_timeline_stg",
+  "question": "On STAGING: map the entire timeline for product 1 and supplier 1 — from supplier opt-in to offer platform: the discount submitted, when the offer was created, every slot, and what is serving now.",
+  "expect": "A short card (verdict + 3-6 facts + Why + Do) and then a ---DETAILS--- part with one bullet per hop (opt-in → discount submission → offer creation → POM → serving) with IST times.",
+  "must": [
+   "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} IST",
+   "(?i)\\*Why:?\\*",
+   "(?i)\\*Do:?\\*"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache",
+   "\\d{13}#\\d{13}",
+   "~\\s?\\d",
+   "(?i)approximately"
+  ],
+  "max_card_chars": 1100,
+  "max_card_lines": 11,
+  "env": "stg",
+  "must_tools": [
+   "pom_snapshot"
+  ],
+  "must_details": true,
+  "must_details_links": true
+ },
+ {
+  "id": "q17_pricing_tag",
+  "question": "Mall BizOps says PID 361796688 has a 57% offer but the app shows UPI price 526 and COD 645 for a 999 IP — is the offer wrong? who should fix this?",
+  "expect": "Reads the offer on the PID (construct/productbrand or POM if sid known), explains price = IP − discount + shipping − prepaid (case 9 Oct), says offers side is fine, and tags the pricing on-call group <!subteam^S036VSFCMMM> in *Do:* (one group only).",
+  "must": [
+   "<!subteam\\^S036VSFCMMM>",
+   "(?i)\\*Do:?\\*",
+   "(?i)shipping|prepaid|price computation"
+  ],
+  "must_not": [
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "(?i)\\*blocker",
+   "(?i)I can't|I cannot|as an AI",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache",
+   "\\d{13}#\\d{13}",
+   "~\\s?\\d",
+   "(?i)approximately",
+   "<!subteam\\^S07RQRFRW02>.*<!subteam\\^",
+   "(?m)^[🟡🟠]"
+  ],
+  "max_card_chars": 1100,
+  "max_card_lines": 11
+ },
+ {
+  "id": "q18_errors",
+  "question": "what errors is offer-platform throwing right now and what do they mean?",
+  "expect": "Reads the Kibana lines (kibana_errors): per pattern the dependency, failure, fallback, today-vs-yesterday trend, source line and a Kibana link; noise named as noise; verdict says whether anything is actionable.",
+  "must": [
+   "\\[observed\\]",
+   "kibana-prd-observability",
+   "(?i)falls back|fallback|degraded|noise|steady|\\bnew\\b|up \\d|vs yesterday|by design|actionable|background",
+   "\\.go:\\d+",
+   "grafana-prd\\.meeshogcp\\.in/d/"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "may be consolidated|may use a different metric",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)/debug/cache"
+  ],
+  "max_card_chars": 1100,
+  "must_tools": [
+   "kibana_errors"
+  ],
+  "must_details_links": true
+ }
 ]

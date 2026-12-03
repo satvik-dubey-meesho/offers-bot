@@ -154,7 +154,7 @@ SYSTEM_PROMPT = (
     "is normal); write no prose between tool calls - one short line at most; for a product_id + supplier_id question "
     "call pom_snapshot first and only then anything it did not answer; stop investigating when the playbook's checks "
     "for that question type are done. Metrics first (prometheus_run_query / prometheus_fetch_dashboard via "
-    "UCL), then pods/k8s events, then log patterns, then deploys/config; docs and code (UCL, Smaran) for "
+    "UCL), then pods/k8s events, then kibana_errors (read the error lines - say what each error IS, never just a pattern name), then deploys/config; docs and code (UCL, Smaran) for "
     "how-does-it-work questions. Label every finding [observed] or [inferred]. Speak like a "
     "bot: no first person, no 'I can't run this' (put human-only steps under Next checks for on-call as "
     "commands), no questions back, no pleasantries, no preamble lines like 'Now I have the full picture' - start "
@@ -176,7 +176,7 @@ THINKING_BUDGET = int(os.environ.get("OFFERS_BOT_THINKING_TOKENS", _MAIN.get("th
 PERSONA = ((MODELS.get("persona") or {}).get("role") or "").strip()
 READER_PROMPT = (
     "You are the READER for Offers Bot: a tool runner, not a writer. The main agent hands you a numbered list of checks "
-    "(tool + exact arguments, or a question shape from the playbook). Run them with the mcp__offers__*, mcp__optin__*, "
+    "(tool + exact arguments, or a question shape from the playbook). Run them with the mcp__offers__*, mcp__optin__*, mcp__sources__*, "
     "mcp__ucl__* and mcp__smaran__* tools; issue every independent call in the same turn; retry a failed tool once, then "
     "try the alternative source named in the playbook. Return ONLY compact findings, one bullet per check: the exact "
     "numbers, ids, statuses, IST times and explore/discover URLs from the tool results, each tagged [observed], plus one "

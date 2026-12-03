@@ -31,6 +31,8 @@ from urllib.parse import quote
 
 import yaml
 
+import log_tools
+
 MAX_TEXT = 30_000   # events/active alone is ~46 events; keep tool results bounded so one call doesn't cost $0.5
 ENDPOINTS_YML = os.environ.get("OFFERS_ENDPOINTS_YML", os.path.join(os.path.dirname(os.path.abspath(__file__)), "config", "endpoints.yml"))
 
@@ -563,9 +565,9 @@ def graphs_footer(calls: list[dict], kibana_urls: list[str], minutes_default: in
             seen.add((k, dv.get("namespace")))
             label = db["title"] + (f" · {dv['namespace']}" if db.get("vars") and "{namespace}" in json.dumps(db["vars"]) and len(deps) > 1 else "")
             links.append(f"<{grafana_url(d, k, dv, frm, to)}|{label}>")
-    for u in kibana_urls[-2:]:
+    for u in kibana_urls[-3:]:
         if u not in seen:
-            seen.add(u); links.append(f"<{u}|logs (Kibana)>")
+            seen.add(u); links.append(f"<{u}|{log_tools._kibana_label(u)}>")
     return ("*Graphs:* " + " · ".join(links)) if links else ""
 
 
@@ -579,6 +581,8 @@ async def dashboard_catalog(client) -> dict:
         "superset": {"note": s.get("note"), "dashboards": [
             {"key": k, "title": v["title"], "use": v.get("use"), "url": f"{s['base'].rstrip('/')}/superset/dashboard/{v['id']}/",
              "slack": f"<{s['base'].rstrip('/')}/superset/dashboard/{v['id']}/|{v['title']}>"} for k, v in (s.get("dashboards") or {}).items()]},
+        "kibana": {"base": (d.get("kibana") or {}).get("base"),
+                   "how": "kibana_errors(deployable, minutes) = what is erroring and what each error IS (dependency, failure, fallback, source line, today vs yesterday, link per pattern); kibana_logs(deployable, query, minutes) = raw lines / follow a trace_id. Links come from the results, never hand-built."},
         "metabase": d.get("metabase"),
         "slack": {"how": "read: ucl → mcp__ucl__slack_get_channel_history(channel); read: bot → slack_recent(channel)",
                   "channels": [{"name": k, **v} for k, v in (sl.get("channels") or {}).items()]},
@@ -624,7 +628,7 @@ async def slack_recent(client, channel: str, hours: int = 6, limit: int = 30) ->
 
 
 COMPOSITES = {"pom_snapshot": pom_snapshot, "dashboard_links": dashboard_links, "dashboard_catalog": dashboard_catalog,
-              "slack_recent": slack_recent}
+              "slack_recent": slack_recent, "kibana_errors": log_tools.kibana_errors, "kibana_logs": log_tools.kibana_logs}
 POST_HOOKS = {"zk_grep": zk_grep}
 
 

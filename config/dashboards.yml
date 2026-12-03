@@ -11,19 +11,19 @@ grafana:
   gke_cluster: gke-supply-prd-ase1a          # the `bu` variable on the Envoy dashboards (second zone: gke-supply-prd-ase1c)
   # how a deployable name becomes dashboard variables; anything not listed follows the prd-<name> pattern
   deployables:
-    offer-platform:            {namespace: prd-offer-platform,            envoy_cluster: prd-offer-platform_prd-offer-platform-primary_80, service: offer-platform, kind: grpc}
-    offer-platform-ranking:    {namespace: prd-offer-platform-ranking,    envoy_cluster: prd-offer-platform-ranking_prd-offer-platform-ranking-primary_80, service: offer-platform, kind: grpc}
-    offer-platform-cart:       {namespace: prd-offer-platform-cart,       envoy_cluster: prd-offer-platform-cart_prd-offer-platform-cart-primary_80, service: offer-platform, kind: grpc}
-    offer-platform-go-http:    {namespace: prd-offer-platform-go-http,    envoy_cluster: prd-offer-platform-go-http_prd-offer-platform-go-http-primary_80, service: offer-platform-go-http, kind: http}
-    offer-platform-go-consumer: {namespace: prd-offer-platform-go-consumer, envoy_cluster: "", service: offer-platform-go-consumer, kind: consumer}
-    offer-platform-redemption-worker: {namespace: prd-offer-platform-redemption-worker, envoy_cluster: "", service: offer-platform-redemption-worker, kind: consumer}
-    offer-platform-supply:     {namespace: prd-offer-platform-supply,     envoy_cluster: prd-offer-platform-supply_prd-offer-platform-supply-primary_80, service: offer-platform-supply, kind: java}
-    offer-platform-worker-supply: {namespace: prd-offer-platform-worker-supply, envoy_cluster: prd-offer-platform-worker-supply_prd-offer-platform-worker-supply-primary_80, service: offer-platform-worker-supply, kind: java}
-    offer-platform-internal:   {namespace: prd-offer-platform-internal,   envoy_cluster: prd-offer-platform-internal_prd-offer-platform-internal-primary_80, service: offer-platform-internal, kind: java}
-    supplier-optin-go:         {namespace: prd-supplier-optin-go,         envoy_cluster: prd-supplier-optin-go_prd-supplier-optin-go-primary_80, service: supplier-optin-worker, kind: optin}
-    supplier-optin-panel:      {namespace: prd-supplier-optin-panel,      envoy_cluster: prd-supplier-optin-panel_prd-supplier-optin-panel-primary_80, service: supplier-optin-panel, kind: optin}
-    supplier-optin-consumer:   {namespace: prd-supplier-optin-consumer,   envoy_cluster: "", service: supplier-optin-consumer, kind: consumer}
-    supplier-optin-worker:     {namespace: prd-supplier-optin-worker,     envoy_cluster: "", service: supplier-optin-worker, kind: consumer}
+    offer-platform:            {namespace: prd-offer-platform,            envoy_cluster: prd-offer-platform_prd-offer-platform-primary_80, service: offer-platform, kind: grpc, repo: offer-platform-go}
+    offer-platform-ranking:    {namespace: prd-offer-platform-ranking,    envoy_cluster: prd-offer-platform-ranking_prd-offer-platform-ranking-primary_80, service: offer-platform, kind: grpc, repo: offer-platform-go}
+    offer-platform-cart:       {namespace: prd-offer-platform-cart,       envoy_cluster: prd-offer-platform-cart_prd-offer-platform-cart-primary_80, service: offer-platform, kind: grpc, repo: offer-platform-go}
+    offer-platform-go-http:    {namespace: prd-offer-platform-go-http,    envoy_cluster: prd-offer-platform-go-http_prd-offer-platform-go-http-primary_80, service: offer-platform-go-http, kind: http, repo: offer-platform-go}
+    offer-platform-go-consumer: {namespace: prd-offer-platform-go-consumer, envoy_cluster: "", service: offer-platform-go-consumer, kind: consumer, repo: offer-platform-go}
+    offer-platform-redemption-worker: {namespace: prd-offer-platform-redemption-worker, envoy_cluster: "", service: offer-platform-redemption-worker, kind: consumer, repo: offer-platform-go}
+    offer-platform-supply:     {namespace: prd-offer-platform-supply,     envoy_cluster: prd-offer-platform-supply_prd-offer-platform-supply-primary_80, service: offer-platform-supply, kind: java, repo: offer-platform}
+    offer-platform-worker-supply: {namespace: prd-offer-platform-worker-supply, envoy_cluster: prd-offer-platform-worker-supply_prd-offer-platform-worker-supply-primary_80, service: offer-platform-worker-supply, kind: java, repo: offer-platform}
+    offer-platform-internal:   {namespace: prd-offer-platform-internal,   envoy_cluster: prd-offer-platform-internal_prd-offer-platform-internal-primary_80, service: offer-platform-internal, kind: java, repo: offer-platform}
+    supplier-optin-go:         {namespace: prd-supplier-optin-go,         envoy_cluster: prd-supplier-optin-go_prd-supplier-optin-go-primary_80, service: supplier-optin-worker, kind: optin, repo: supplier-optin-go}
+    supplier-optin-panel:      {namespace: prd-supplier-optin-panel,      envoy_cluster: prd-supplier-optin-panel_prd-supplier-optin-panel-primary_80, service: supplier-optin-panel, kind: optin, repo: supplier-optin-go}
+    supplier-optin-consumer:   {namespace: prd-supplier-optin-consumer,   envoy_cluster: "", service: supplier-optin-consumer, kind: consumer, repo: supplier-optin-go}
+    supplier-optin-worker:     {namespace: prd-supplier-optin-worker,     envoy_cluster: "", service: supplier-optin-worker, kind: consumer, repo: supplier-optin-go}
   # default link set per deployable kind (keys below) — the card's Evidence
   defaults:
     grpc: [golang, envoy_grpc, go_grpc]
@@ -162,7 +162,42 @@ grafana:
 
 kibana:
   base: http://kibana-prd-observability.prd.meesho.int
-  note: every mcp__ucl__elasticsearch_* result carries a `kibana_url` for the exact query and window — that is the logs link for Details; never hand-build one.
+  note: >-
+    every mcp__ucl__elasticsearch_* result and every kibana_errors / kibana_logs entry carries a `kibana_url` for the
+    exact query and window — that is the logs link for Details; never hand-build one. Logs older than 2 days are in GCS,
+    not ES. kibana_errors reads the lines and classifies them with the rules below (first match wins per list; `match`
+    is a case-insensitive regex over the log line; {1} in a meaning = the first regex group).
+  dependencies:
+    - {match: ':6379|mcache|memcoil|dragonfly|redis|\bcache\b|\bm?get\b', label: 'mCache / Dragonfly (Redis :6379)', dashboards: [mcache_client, dragonfly]}
+    - {match: ':9042|scylla|gocql|\bcql\b',                          label: 'Scylla',                           dashboards: [scylla_overview, scylla_cql]}
+    - {match: 'AB_SERVICE|ab\.prd\.mrouter|experiment',              label: 'AB / experimentation service (optional dependency, 35 ms budget)', dashboards: [go_grpc]}
+    - {match: ':3306|mysql|gorm',                                     label: 'MySQL',                            dashboards: [golang]}
+    - {match: ':9200|elasticsearch|\bes\b index',                    label: 'Elasticsearch',                    dashboards: [golang]}
+    - {match: 'kafka|consumer group|rebalanc|\bmq\b|\btopic\b|partition', label: 'MQ / Kafka',               dashboards: [mq_consumers]}
+    - {match: 'rpc error|grpc|Unavailable|DeadlineExceeded',          label: 'gRPC upstream',                    dashboards: [go_grpc]}
+    - {match: 'http|non-2xx|status(?: code)?: [45]\d\d',             label: 'HTTP upstream',                    dashboards: [go_http]}
+  failures:
+    - {match: 'i/o timeout',                          meaning: 'TCP read timed out — the store did not answer in time (network path or the store itself slow)'}
+    - {match: 'context deadline exceeded',            meaning: 'our client-side deadline hit before the call returned (store slow / overloaded, or the budget is too tight)'}
+    - {match: 'connection refused|no route to host|broken pipe|connection reset', meaning: 'could not connect — endpoint down, scaled away or unreachable'}
+    - {match: '\bEOF\b',                             meaning: 'connection closed mid-call (server dropped it)'}
+    - {match: 'non-2xx status: (\d+)|status(?: code)?: (?:4|5)\d\d', meaning: 'upstream answered HTTP {1}'}
+    - {match: 'is empty|empty response|no data',      meaning: 'upstream answered but with no data'}
+    - {match: 'not found|no rows|does not exist',     meaning: 'lookup returned nothing'}
+    - {match: 'nil pointer|panic|index out of range', meaning: 'code bug (panic / nil dereference) — a real defect, not a dependency'}
+    - {match: 'unmarshal|cannot parse|invalid',       meaning: 'bad payload (parse / validation failure)'}
+    - {match: 'too many|rate limit|throttl',          meaning: 'throttled / rate-limited'}
+  fallbacks:
+    - {match: 'continuing with db retrieval',         meaning: 'request still served — falls back to the DB (slower, extra DB load)'}
+    - {match: 'falling (?:through|back) to (\w+)|falls? back to (\w+)|fallback to (\w+)', meaning: 'request still served — falls back to {1}{2}{3} (slower, extra load there)'}
+    - {match: 'retrying|will retry|retry',            meaning: 'retried by the client'}
+    - {match: 'skipping|ignored|ignoring|graceful',   meaning: 'skipped — no user impact'}
+  noise:   # known log noise (playbook "Known log noise") — reported as noise, never as a problem
+    - 'Missing credentials'
+    - 'unmatched route hit /actuator/prometheus'
+    - 'Caught signal terminated'
+    - 'all_product_supplier_maps missing or empty'
+    - 'entries getting saved in cache'
 
 superset:
   base: https://di-prd-superset.meesho.com
