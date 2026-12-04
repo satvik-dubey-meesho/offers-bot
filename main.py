@@ -312,7 +312,12 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
 
     async def _run() -> None:
         nonlocal last_err, n_tools, last_text
-        async with ClaudeSDKClient(options=build_options()) as client:
+        # Explicit connect/disconnect instead of `async with`: the context exit (subprocess + MCP shutdown) hung for
+        # ~19 min twice on 2026-12-04 after the model had already answered (SDK duration 195 s, wall 1338 s). The answer
+        # is complete once ResultMessage arrives, so the disconnect gets a bounded wait and the text is returned anyway.
+        client = ClaudeSDKClient(options=build_options())
+        await client.connect()
+        try:
             await client.query(prompt)
             async for msg in client.receive_response():
                 if isinstance(msg, AssistantMessage):
@@ -364,6 +369,11 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
                         getattr(msg, "num_turns", "?"),
                         getattr(msg, "duration_ms", "?"),
                     )
+        finally:
+            try:
+                await asyncio.wait_for(client.disconnect(), timeout=20)
+            except Exception as e:                        # TimeoutError or a transport error — never block the answer
+                log.warning("SDK client disconnect did not finish cleanly (%s); continuing with the answer", type(e).__name__)
 
     try:
         # Wall-clock cap: max_turns bounds steps, not time. A hung API/MCP stream (VPN drop) once kept a

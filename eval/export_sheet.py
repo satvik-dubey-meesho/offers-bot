@@ -21,7 +21,12 @@ def plain(s: str) -> str:
     return s.replace("*", "").strip()
 
 
-def rows_for(run_dir: str):
+LIMITS = {"full": {"card": 100000, "details": 3000, "human": 100000, "notes": 100000},
+          "compact": {"card": 700, "details": 450, "human": 350, "notes": 200}}     # compact ≈ 2 KB/row: a Drive upload stays small
+
+
+def rows_for(run_dir: str, mode: str = "full"):
+    lim = LIMITS[mode]
     answers = {}
     for line in open(os.path.join(run_dir, "answers.jsonl")):
         if line.strip():
@@ -33,11 +38,11 @@ def rows_for(run_dir: str):
     for i, a in answers.items():
         gt = a.get("gt") or {}; r = ratings.get(i, {})
         yield {"run": os.path.basename(run_dir), "id": i, "asked on": gt.get("asked_ist") or "", "question (as asked)": a["question"],
-               "human answer (thread)": gt.get("human_answer") or "", "human time to resolve (min)": gt.get("ttr_min") or "",
-               "resolved by": gt.get("resolver") or "", "bot card": plain(a["card"]), "bot details": plain(a.get("details") or "")[:3000],
+               "human answer (thread)": (gt.get("human_answer") or "")[:lim["human"]], "human time to resolve (min)": gt.get("ttr_min") or "",
+               "resolved by": gt.get("resolver") or "", "bot card": plain(a["card"])[:lim["card"]], "bot details": plain(a.get("details") or "")[:lim["details"]],
                "bot time (s)": a.get("elapsed_s"), "bot tools": len(a.get("tools") or []), "rater score /10": r.get("score", ""),
-               "rater: what is missing / wrong": " · ".join((r.get("missing") or []) + (r.get("wrong") or [])),
-               "rater: improve": " · ".join(r.get("improve") or []), "thread": gt.get("permalink") or "",
+               "rater: what is missing / wrong": " · ".join((r.get("missing") or []) + (r.get("wrong") or []))[:lim["notes"]],
+               "rater: improve": " · ".join(r.get("improve") or [])[:lim["notes"]], "thread": gt.get("permalink") or "",
                "YOUR rating 1-10": "", "YOUR comment: wrong / missing / unclear": "", "would you use it as-is? (yes/partly/no)": ""}
 
 
@@ -45,10 +50,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--csv", default=os.path.join(ROOT, "eval", "out", "rating-sheet.csv"))
+    ap.add_argument("--compact", action="store_true", help="trim long cells so the CSV stays small enough for a Drive upload")
     a = ap.parse_args()
     rows = []
     for d in a.runs:
-        rows += list(rows_for(d))
+        rows += list(rows_for(d, "compact" if a.compact else "full"))
     with open(a.csv, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=COLS)
         w.writeheader()
