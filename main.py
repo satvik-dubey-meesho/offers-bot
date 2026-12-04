@@ -20,6 +20,8 @@ import shlex
 import time
 from datetime import datetime, timedelta, timezone
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
 from aiohttp import web
 from slack_bolt.async_app import AsyncApp
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
@@ -258,7 +260,21 @@ def _with_graphs(text: str, dl_calls: list[dict], kibana_urls: list[str]) -> str
     return text.rstrip() + ("\n\n" + footer if footer else "")
 
 
-async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None) -> str:
+AUDIT_LOG = os.environ.get("OFFERS_BOT_AUDIT_LOG", os.path.join(os.environ.get("OFFERS_BOT_STATE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "eval", "out")), "bot-audit.jsonl"))
+
+
+def _audit(**fields) -> None:
+    """Append one JSON line per answer (question, elapsed, cost, turns, tools, outcome) — the time-to-answer and cost
+    record the rating sheet and the quality loop read. Never raises."""
+    try:
+        os.makedirs(os.path.dirname(AUDIT_LOG), exist_ok=True)
+        with open(AUDIT_LOG, "a") as f:
+            f.write(json.dumps({"ts_ist": datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S"), **fields}, ensure_ascii=False) + "\n")
+    except Exception:
+        log.debug("audit write failed", exc_info=True)
+
+
+async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None, meta: dict | None = None) -> str:
     """trace, when given, collects the names of the tools the model called (the eval checks it)."""
     dl_calls: list[dict] = []        # dashboard_links inputs → Details "Graphs:" footer
     kibana_urls: list[str] = []      # kibana_url values returned by the log tools
@@ -290,6 +306,10 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
     prompt = f"{clock}\n{_env_line()}\n\n{question}"
     if thread_context:
         prompt = f"{clock}\n{_env_line()}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
+    stats: dict = {}
+    t_start = time.time()
+    audit_base = {"question": question[:300], **(meta or {})}
+
     async def _run() -> None:
         nonlocal last_err, n_tools, last_text
         async with ClaudeSDKClient(options=build_options()) as client:
@@ -336,6 +356,8 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
                 elif isinstance(msg, ResultMessage):
                     if getattr(msg, "is_error", False):
                         last_err = getattr(msg, "result", None)
+                    stats.update(cost_usd=round(float(getattr(msg, "total_cost_usd", 0.0) or 0.0), 4), turns=getattr(msg, "num_turns", None),
+                                 duration_ms=getattr(msg, "duration_ms", None))
                     log.info(
                         "query done: cost_usd=%.4f turns=%s duration_ms=%s",
                         getattr(msg, "total_cost_usd", 0.0) or 0.0,
@@ -345,22 +367,42 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
 
     try:
         # Wall-clock cap: max_turns bounds steps, not time. A hung API/MCP stream (VPN drop) once kept a
-        # question open for 57 min; Slack users should get a timeout line instead.
-        await asyncio.wait_for(_run(), timeout=ANSWER_TIMEOUT_S)
+        # question open for 57 min; Slack users should get a timeout line instead. Two-phase on purpose:
+        # wait_for() would also wait for the cancelled task's teardown, and the SDK subprocess/stream close
+        # can itself hang when the network is gone (the 2026-12-04 eval saw 57-min answers with a 10-min cap).
+        task = asyncio.ensure_future(_run())
+        done, _ = await asyncio.wait({task}, timeout=ANSWER_TIMEOUT_S)
+        if not done:
+            task.cancel()
+            await asyncio.wait({task}, timeout=20)          # grace for a clean close; then move on regardless
+            if not task.done():
+                log.error("agent task did not stop within 20 s of cancel; abandoning it")
+            raise asyncio.TimeoutError
+        task.result()                                       # re-raise whatever _run() raised
     except asyncio.TimeoutError:
         log.error("agent query timed out after %ss", ANSWER_TIMEOUT_S)
         partial = "\n\n".join(final_parts).strip() or last_text
         head = ":hourglass: Hit the %d-min cap after %d checks." % (ANSWER_TIMEOUT_S // 60, n_tools)
+        _audit(**audit_base, outcome="timeout", elapsed_s=round(time.time() - t_start), n_tools=n_tools, tools=list(trace or [])[:40], **stats)
         return (head + " Where it got to:\n" + partial + "\n\nRe-ask with the ids above to continue from here."
                 if partial else head + " Nothing conclusive yet. Re-ask with a narrower scope (one pid/sid or one event).")
     except Exception:
         log.exception("agent query failed (result_error=%r)", last_err)
+        _audit(**audit_base, outcome="error", elapsed_s=round(time.time() - t_start), n_tools=n_tools, tools=list(trace or [])[:40], error=str(last_err)[:200], **stats)
         return ":warning: Something went wrong answering that — try again or ping #offers-tech-only."
     text = _strip_preamble("\n\n".join(final_parts).strip())
+    if _API_ERR_RX.search(text) and not re.search(r"^\*[^\n]+\*", text, re.M):
+        # the model stream died (network / VPN) and the SDK handed back its own error line — never post that as a card
+        log.error("model stream error surfaced as text: %s", text[:160])
+        _audit(**audit_base, outcome="stream_error", elapsed_s=round(time.time() - t_start), n_tools=n_tools, tools=list(trace or [])[:40], **stats)
+        return ":warning: The model connection dropped mid-answer (%d checks done) — re-ask in a minute." % n_tools
     text = _with_graphs(text, dl_calls, kibana_urls)
+    _audit(**audit_base, outcome="ok" if text else "empty", elapsed_s=round(time.time() - t_start), n_tools=n_tools, tools=list(trace or [])[:40],
+           card_chars=len(text.split("---DETAILS---")[0]) if text else 0, has_details="---DETAILS---" in (text or ""), **stats)
     return text or "No grounded answer found. Add a service / API / offer id and re-ask, or post in #offers-tech-only."
 
 
+_API_ERR_RX = re.compile(r"^API Error:|Connection closed mid-response|The response above may be incomplete", re.M)
 _DETAILS_RX = re.compile(r"^\s*-{3,}\s*DETAILS\s*-{3,}\s*$", re.M | re.I)
 CARD_MAX_CHARS = int(os.environ.get("OFFERS_BOT_CARD_MAX_CHARS", "1000"))
 CARD_MAX_LINES = int(os.environ.get("OFFERS_BOT_CARD_MAX_LINES", "11"))
@@ -650,11 +692,18 @@ async def _handle(event, say, client):
 
     ctx = await _thread_context(client, channel, thread, event["ts"]) if event.get("thread_ts") else ""
     t0 = time.time()
-    text = await answer(question, ctx, progress=progress)
+    text = await answer(question, ctx, progress=progress, meta={"channel": channel, "user": event.get("user", ""), "thread_ts": thread})
     card, details = _split_details(text)
-    await say(text=to_slack(card), thread_ts=thread)
+    posted = await say(text=to_slack(card), thread_ts=thread)
     if details:
         await say(text=to_slack("*Details*\n" + details), thread_ts=thread)
+    try:   # invite a vote on the card: 👍 / 👎 — eval/collect_feedback.py reads them back
+        card_ts = (posted or {}).get("ts") if isinstance(posted, dict) else None
+        if card_ts and not text.startswith((":warning:", ":hourglass:")):
+            for name in ("+1", "-1"):
+                await client.reactions_add(channel=channel, timestamp=card_ts, name=name)
+    except Exception:
+        log.debug("reaction add failed", exc_info=True)
     if ack_ts:
         try:
             await client.chat_update(channel=channel, ts=ack_ts, text=f":white_check_mark: answered in {int((time.time() - t0) // 60)} min {int((time.time() - t0) % 60)} s")

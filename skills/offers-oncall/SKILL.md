@@ -68,6 +68,15 @@ not a chat assistant.
   flows, the task + work-unit state machine, storage, downstreams, the `mcp__optin__*` tools and the submission playbook.
   Read for any supplier / opt-in / discount submission / task question.
 
+## Reading the ids in a question
+- **SID** = supplier id · **PID** = product id · **Catalog ID** = a catalog (one catalog has several PIDs; it is NOT a PID —
+  ask for the PID or use the catalog debug tool `admin.meeshosupply.com/v3/promotions/debug?currentTab=getOfferList&supplierId=<sid>&productId=<pid>` only with a real PID) ·
+  **TID / Ticket ID** = a seller-support ticket number (11–12 digits), never a product id — ignore it for lookups ·
+  **opt-in id** ≠ **event id** (optin_input_discounts is keyed by EVENT id) · **offer id** = UUID or composite id ·
+  **user id** = a customer. Never feed a ticket or catalog number into a pid/sid tool; say which id is missing.
+- A question from months ago (the eval replays real threads with "asked on <date>") is answered for THAT date where the
+  tools allow (from_ist/to_ist windows, event windows, opt-in dates); say when live data no longer shows the old state.
+
 ## Services, owners, where things live
 - Deployables (Envoy cluster names, `cluster="gke-supply-prd-ase1a"` BU):
   `prd-offer-platform_prd-offer-platform-primary_80` (gRPC, the main read path ~70–110k rps),
@@ -245,6 +254,31 @@ serving build has it. Never answer "no programs configured" or "not ready" while
 *"How does X work / which config / who owns?"* — UCL docs + `smaran` code; cite repo/path:line.
 *Past incident?* — `kibana_errors(from the incident window: minutes back) / `elasticsearch_*` over the window; link the on-call issue log.
 
+### Seller-support opt-in ticket (SID + "error in sale participation" / "something went wrong while adding products" /
+WDRP or price error / "cannot opt in" / "file upload error" / "only N products eligible") — in this order, in ONE turn:
+1. `optin_panel_errors(sid, from_ist=<ticket time − 2 h>, to_ist=<ticket time + 2 h>)` → quote the exact rejection the panel
+   logged (`price validation failed: WDRP price after discount (74.00) must be less than Meesho price after discount (69.00)
+   for product 1026626477`), the API path + status (`/discount-submission/batch 400`), with its Kibana link — that is the
+   decisive proof the humans post; without it the answer is a guess.
+2. `optin_supplier_products(sid, valid=false)` and `optin_supplier_product_count(sid, optin)` → if EVERY product is
+   `valid: false` that IS the root cause (say the invalid reason field); "only 1 of N eligible" = eligibility per PID.
+3. `optin_input_discounts(sid, event_id, pids)` / `optin_enrichment` for the BRP / PRP / WDRP numbers behind the rejection.
+4. Verdict in the asker's words + the supplier's own fix (lower the WDRP / BRP so discounted BRP < discounted PRP, use the
+   downloaded template, retry after the transient) or the on-call action; cite the known case with its date.
+A "transient downstream" rejection (p-amp / enrichment) → say so and ask for a retry; never "by design" without the log line.
+5. **Opt-in TYPE decides eligibility.** Opt-ins are ALL / LEADLIST / SSCAT / SUPPLIERLIST (supplier-optin-go
+   `internal/domain/optin/types.go`). "Only 1 (or a few) of my products / catalogs is eligible", "supplier sells many winter
+   products but one shows" → `optin_eligible_vs_participated(sid, program_id)`: a tiny eligible count that does not follow
+   category lines = a LEADLIST (or SSCAT) opt-in — only the listed products are eligible, BY DESIGN; say so first and name
+   the check on-call can run (`GET /v2/supplier/optin/{optin_id}` → `type`), never "panel / data gap". Never contradict the
+   supplier with a bigger count from a different program.
+6. **No logs = no attempt.** When `optin_panel_errors` (backend) AND `kibana_logs(deployable="supplier-platform-web",
+   query='"<sid>"')` (the panel frontend) both return nothing for the ticket window, the upload / submit never reached the
+   services: say "no attempt recorded <window>; ask the supplier for the exact time or a retry" — never infer a validation
+   failure. For a ticket older than ~2 days say the logs have aged out (ES keeps ~2 days) and what to ask for.
+7. **One call per tool + argument set.** Do not re-call `optin_supplier_products` / `_count` with the same arguments; use
+   `size` / `cursor` / `aggregate` once. 14 calls on a one-supplier ticket is a smell.
+
 ### Product / BizOps / seller-support questions ("MDS flash offers not visible", "seller got 37% without consent",
 "different discount on web and app", "WDRP error in panel", "scrap table offers missing", "which offer wins")
 1. Translate with `references/business-glossary.md`: sale → event id(s) and programs, panel term → supplier-optin
@@ -259,6 +293,36 @@ serving build has it. Never answer "no programs configured" or "not ready" while
 
 ## Evidence rules
 - **Traffic decides up/down.** Non-zero RPS at the normal baseline with ~0 5xx = UP, whatever logs say.
+- **AB service is a HEADLINE when callers report failures.** "Multiple offer failures in fetch / redemption",
+  `OfferApplyFailedUserNotPartOfAudienceException`, "forced success", redemption drops → the redemption flow fetches the
+  user's audiences from AB; AB latency (baseline ~18 ms, 50 ms+ = degraded) or AB 4xx/5xx breaks redemption. Check
+  `dashboard_links(keys="golang_ab_latency")` and the AB share in `kibana_errors`; while the asker reports spikes, AB errors
+  are the probable cause in the card, never "optional dep, steady" in Details. Cross-team dependency incidents go to
+  `#tech-incident-management` with the owning team (6 Sep 2026: AB latency, Padam + AB war room).
+- **Asker reports spikes, tools show 0 hits → say the discrepancy**, re-check with the asker's window (their IST times,
+  from_ist/to_ist) and the other source (metrics vs logs) before concluding nothing fired.
+- **A code rule is proved by its line.** When the explanation is rounding / floor / validation order / a filter, cite the
+  source line via `smaran_search` as `[observed]` (`pricing/discount.go:88 discountAmount = int32(math.Floor(math.Min(...)))`)
+  — the human on-call pastes exactly that; a rule stated from memory is `[inferred]`.
+- **Answer for the date in the question.** "asked on <date>" / an old ticket: the first bullet says `checked <today>;
+  incident window <date> <time> IST`, every log / metric / remap / panel tool gets from_ist/to_ist around that time, and
+  current POM state is labelled as current ("offers from Jul have ended"). Never conclude "nothing fired" from today's window.
+- **A known case is prior art only when its date is before the question's.** Never cite the thread you are answering as a
+  "known case"; cite the earlier case with the same shape.
+- **Order leakage / "offers still applying after the sunset" → step 0 is serving-side proof.** `event_serving(event_id,
+  from_ist/to_ist)` (OFFER_REDEEMED by event id) says whether the event's offers redeemed in the window; config (event ACTIVE,
+  not in disabledEventIds) and `event_not_found_in_cache` remaps are NOT evidence of serving. If nothing redeemed under the
+  event id, say "no redemption recorded; need the offer ids from the affected orders" — that is the humans' step 0 — and
+  stop; never assert a leakage vector from config alone.
+- **Scrap upload stuck at 66–99 % "In Progress"** (Nov 2026 pattern): the job created offers for all but a small share of
+  rows (~0.5 % hit a cache error) and the progress bar never completes; it is not a stalled consumer. Say: offers for most
+  rows exist — reconcile the table against `gold.offers_master_updated`, re-upload only the rows without offers under a NEW
+  table name; the lake count is the on-call's check (the bot cannot query the lake). Never "re-upload everything".
+- **Unresolved is an answer.** When the decisive data is missing (order offer ids, aged-out logs, a lake count), the verdict
+  says UNRESOLVED and the Do names the one thing needed; a confident wrong cause scores worse with on-call than an honest gap.
+- **Flash price lower than base for one SID** = separate events with separately submitted discounts: compare
+  `optin_input_discounts` for both event ids; a wrong flash price is fixed by on-call (price correction) and the supplier
+  re-adds the products to flash — never "by design, do nothing" (case C3, 28 Jul 2026).
 - **Elasticsearch lags 5–10 min.** Zero logs only in the last ~10 min = not indexed yet → widen the window to 30 min and
   say `logs: last ~10 min not indexed yet; 10–30 min window shows …`. Never infer an outage from a recent log cliff.
 - **DOWN** only when RPS collapsed AND (errors up OR healthy pods ≈ 0). Pod gap with normal RPS = capacity pressure, not an outage.

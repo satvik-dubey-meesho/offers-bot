@@ -510,6 +510,8 @@ def grafana_url(d: dict, key: str, dep_vars: dict, frm: float, to: float) -> str
         val = str(v).format(**dep_vars) if "{" in str(v) else str(v)
         if val:
             q.append((f"var-{k}", val))
+    for k, v in (db.get("extra") or {}).items():               # e.g. viewPanel: "79" — one panel of the board
+        q.append((str(k), str(v)))
     return f"{d['grafana']['base'].rstrip('/')}{path}?{urlencode(q)}"
 
 
@@ -630,7 +632,8 @@ async def slack_recent(client, channel: str, hours: int = 6, limit: int = 30) ->
 
 COMPOSITES = {"pom_snapshot": pom_snapshot, "dashboard_links": dashboard_links, "dashboard_catalog": dashboard_catalog,
               "slack_recent": slack_recent, "kibana_errors": log_tools.kibana_errors, "kibana_logs": log_tools.kibana_logs,
-              "event_snapshot": event_tools.event_snapshot, "event_audit": event_tools.event_audit, "remap_failures": event_tools.remap_failures}
+              "event_snapshot": event_tools.event_snapshot, "event_audit": event_tools.event_audit, "remap_failures": event_tools.remap_failures,
+              "optin_panel_errors": log_tools.optin_panel_errors, "event_serving": event_tools.event_serving}
 POST_HOOKS = {"zk_grep": zk_grep}
 
 
@@ -687,3 +690,103 @@ def build_fastmcp(host: str = "0.0.0.0", port: int = 8081):
                 return handler
             mcp.add_tool(make(), name=tname, description=desc)
     return mcp
+
+
+# =================================================================== WDRP / BRP price-order rule (supplier-optin-go)
+def _floor_disc(price: float, pct: float) -> float:
+    """supplier-optin-go discounted_price_validation.go: floor(price*(100-pct)/100), whole rupees."""
+    import math
+    return math.floor(float(price) * (100 - float(pct)) / 100)
+
+
+def _find_num(obj, *names):
+    """First numeric value under any of the given keys, searched recursively (tolerant of API shapes)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if str(k).lower() in names and isinstance(v, (int, float)) and not isinstance(v, bool):
+                return float(v)
+        for v in obj.values():
+            r = _find_num(v, *names)
+            if r is not None:
+                return r
+    elif isinstance(obj, list):
+        for v in obj:
+            r = _find_num(v, *names)
+            if r is not None:
+                return r
+    return None
+
+
+def wdrp_rule(prices: dict, discounts: dict) -> list[dict]:
+    """Replicates ValidateDiscountedReturnPrices: for each product with a PRP (Meesho) discount, finalBRP must be < finalPRP.
+    prices = {pid: {"brp": x, "prp": y}}, discounts = {pid: {"brp": pct, "prp": pct}} (absent BRP pct = 0)."""
+    out = []
+    for pid, d in discounts.items():
+        p = prices.get(pid) or {}
+        brp, prp = p.get("brp"), p.get("prp")
+        prp_pct, brp_pct = float(d.get("prp") or 0), float(d.get("brp") or 0)
+        row = {"product_id": pid, "brp_price": brp, "prp_price": prp, "wdrp_discount_pct": brp_pct, "meesho_discount_pct": prp_pct}
+        if prp is None or brp is None:
+            row.update(result="UNKNOWN", why="BRP / PRP price not available for this product")
+        elif prp_pct == 0:
+            row.update(result="SKIPPED", why="no Meesho (PRP) discount submitted — the rule only runs when PRP is discounted")
+        elif brp == 0:
+            row.update(result="PASS", why="no BRP price — rule unaffected")
+        else:
+            fb, fp = _floor_disc(brp, brp_pct), _floor_disc(prp, prp_pct)
+            row.update(wdrp_after=fb, meesho_after=fp,
+                       result="FAIL" if fb >= fp else "PASS",
+                       why=(f"WDRP price after discount ({fb:.2f}) must be less than Meesho price after discount ({fp:.2f}) for product {pid}"
+                            if fb >= fp else f"WDRP after discount {fb:.0f} < Meesho after discount {fp:.0f}"))
+            if fb >= fp:
+                need = next((x for x in range(int(brp_pct), 100) if _floor_disc(brp, x) < fp), None)
+                row["fix"] = (f"raise the WDRP discount to ≥ {need}% (WDRP after discount {_floor_disc(brp, need):.0f} < {fp:.0f})" if need is not None
+                              else "lower the WDRP price or the Meesho discount")
+        out.append(row)
+    return out
+
+
+async def wdrp_check(client: DeclaredClient, supplier_id: str, event_id: str, product_ids: str = "", optin_id: str = "") -> dict:
+    """Reproduce the panel's price-order validation for a supplier's submitted discounts on an event: pulls the submitted
+    discounts (Scylla input discounts) and the BRP / PRP prices (enrichment when optin_id is given), applies the exact rule
+    from supplier-optin-go and names the failing products with the fix. The decisive numbers behind 'something went wrong
+    while adding products' / 'please resolve validation errors'."""
+    sid, eid = str(supplier_id).strip(), str(event_id).strip()
+    pids = [p.strip() for p in (product_ids or "").split(",") if p.strip()]
+    if not pids:
+        docs = await client.call("optin_supplier_products", supplier_id=sid, size=20, **({"optin_id": optin_id} if optin_id else {}))
+        pids = [str(d.get("product_id")) for d in ((docs.get("data") or {}).get("data") or []) if isinstance(d, dict) and d.get("product_id")][:20]
+    if not pids:
+        return {"supplier_id": sid, "event_id": eid, "error": "no product ids (pass product_ids or an optin_id the supplier is in)"}
+    disc = await client.call("optin_input_discounts", supplier_id=sid, event_id=eid, product_ids=",".join(pids))
+    inputs = ((disc.get("data") or {}).get("product_discount_inputs") or {}) if isinstance(disc, dict) else {}
+    discounts: dict = {}
+    for pid, v in inputs.items():
+        d = {"brp": _find_num(v, "brp", "brp_discount", "wdrp", "wdrp_discount", "basic_return_price_discount") or 0,
+             "prp": _find_num(v, "prp", "prp_discount", "meesho", "meesho_discount", "premium_return_price_discount", "discount", "product_discount") or 0}
+        discounts[str(pid)] = d
+    prices: dict = {}
+    enrich_note = ""
+    if optin_id:
+        enr = await client.call("optin_enrichment", optin_id=optin_id, supplier_id=sid)
+        rows = (enr.get("data") if isinstance(enr, dict) else enr) or {}
+        items = rows.get("products") or rows.get("data") or rows.get("items") or (rows if isinstance(rows, list) else [])
+        for it in items if isinstance(items, list) else []:
+            pid = str(it.get("product_id") or it.get("pid") or it.get("id") or "")
+            if pid:
+                prices[pid] = {"brp": _find_num(it, "brp", "brp_price", "basic_return_price", "wdrp", "wdrp_price", "input_price_brp"),
+                               "prp": _find_num(it, "prp", "prp_price", "premium_return_price", "meesho_price", "input_price_prp")}
+    else:
+        enrich_note = "pass optin_id to pull BRP / PRP prices (optin_enrichment); without prices the rule cannot be evaluated"
+    rows = wdrp_rule(prices, discounts)
+    fails = [r for r in rows if r.get("result") == "FAIL"]
+    return {"supplier_id": sid, "event_id": eid, "products_checked": len(rows), "submitted_discounts_for": sorted(discounts.keys()),
+            "failing": fails, "rows": rows[:25],
+            "verdict": (f"{len(fails)} product(s) FAIL the WDRP rule — the panel rejects the submission; fix per product below" if fails else
+                        ("no submitted discounts for these products on event " + eid + " (nothing to validate — the supplier never got past submission, or wrong event id)" if not discounts else
+                         ("rule PASSES for every product with prices" if prices else "submitted discounts found; " + enrich_note))),
+            "rule": "finalBRP = floor(BRP·(100−wdrp%)/100) must be < finalPRP = floor(PRP·(100−meesho%)/100), per product, only when a Meesho (PRP) discount is submitted; absent WDRP discount = 0% (supplier-optin-go internal/domain/discountsubmission/discounted_price_validation.go:71)",
+            **({"note": enrich_note} if enrich_note else {})}
+
+
+COMPOSITES["wdrp_check"] = wdrp_check          # defined below the table; registered here

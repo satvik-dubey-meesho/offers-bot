@@ -1,0 +1,728 @@
+[
+ {
+  "id": "c399",
+  "question": "SID : 4211430 / Issue type: supplier opt-in issue / Issue: Supplier unable to optin. Error shown in image attached (panel shows a price error). (asked on 2026-08-14)",
+  "env": "prd",
+  "expect": "By design: the panel enforces PRP price-after-discount > BRP (WDRP) price-after-discount; in this error both come out equal, so the opt-in is rejected. Open question raised: how will the seller understand it; an experiment is removing BRP from the panel.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c399",
+   "ttr_min": 119,
+   "first_oncall_reply_min": 119,
+   "human_answer": "By design: the panel enforces PRP price-after-discount > BRP (WDRP) price-after-discount; in this error both come out equal, so the opt-in is rejected. Open question raised: how will the seller understand it; an experiment is removing BRP from the panel.",
+   "resolver": "Gaurav .",
+   "asked_ist": "2026-08-14 13:29",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1786694361707249",
+   "type": "by-design",
+   "class": "wdrp"
+  }
+ },
+ {
+  "id": "c474",
+  "question": "SID: 1669847 — ERROR IN SALE PARTICIPATION. When the seller tries to add an additional discount, an error message is displayed. The seller has also tried increasing the WDRP price, but the participation is still not getting completed. Supplier issue type - supplier opt in issue. (asked on 2026-09-22)",
+  "env": "prd",
+  "expect": "400 from /discount-submission/batch (WDRP check). Kibana prd-supplier-optin-panel for supplier 1669847: 'ProcessSync: final price order invalid error=\"price validation failed: WDRP price after discount (74.00) must be less than Meesho price after discount (69.00) for product 1026626477\"'. Ask the supplier to correct the WDRP price for its products and retry.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c474",
+   "ttr_min": 57,
+   "first_oncall_reply_min": 34,
+   "human_answer": "400 from /discount-submission/batch (WDRP check). Kibana prd-supplier-optin-panel for supplier 1669847: 'ProcessSync: final price order invalid error=\"price validation failed: WDRP price after discount (74.00) must be less than Meesho price after discount (69.00) for product 1026626477\"'. Ask the supplier to correct the WDRP price for its products and retry.",
+   "resolver": "Satvik Dubey (Sandesh: 400 from /discount-submission/batch)",
+   "asked_ist": "2026-09-22 12:55",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1790061939670519",
+   "type": "by-design",
+   "class": "wdrp"
+  }
+ },
+ {
+  "id": "c243",
+  "question": "@offers-oncall The supplier provided a 5% discount, but it is not reflecting in the user app. Please check for PID 495288648 (sid : 1226671). This is a rank 1 product; sale tag is also not visible, only the UPI discount shows. (asked on 2026-07-04)",
+  "env": "prd",
+  "expect": "Offer is live and returned by the serving curl for the MISS event. The product price is Rs 16; 5% = 0.80, below Re 1, so discountAmount = floor(min(pct*price, max)) = 0 and no sale discount/tag shows. By design (code: discountAmount = int32(math.Floor(math.Min(...)))). The 'sale ends' timer is a widget, independent of offers.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c243",
+   "ttr_min": 29,
+   "first_oncall_reply_min": 12,
+   "human_answer": "Offer is live and returned by the serving curl for the MISS event. The product price is Rs 16; 5% = 0.80, below Re 1, so discountAmount = floor(min(pct*price, max)) = 0 and no sale discount/tag shows. By design (code: discountAmount = int32(math.Floor(math.Min(...)))). The 'sale ends' timer is a widget, independent of offers.",
+   "resolver": "Sai Prajesh / Dileep Kumar Nagudasari",
+   "asked_ist": "2026-07-04 00:10",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1783104029384849",
+   "type": "by-design",
+   "class": "offer-not-visible"
+  }
+ },
+ {
+  "id": "c403",
+  "question": "@offers-oncall I uploaded an offer with 30% discount but product price is showing 3 RS can someone please check?? PID - 869906515 (my user id 495072252) (asked on 2026-08-16)",
+  "env": "prd",
+  "expect": "Two offers on the PID: the Meesho-funded 30% you uploaded and a supplier-funded Regional Sale offer of 24%; both apply (best Meesho-funded + best supplier-funded). With user id 495072252 there is additionally a Meesho-funded offer named MALL_VRS at 69% that is NOT served from the offers side — ask who owns it. By design.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c403",
+   "ttr_min": 31,
+   "first_oncall_reply_min": 4,
+   "human_answer": "Two offers on the PID: the Meesho-funded 30% you uploaded and a supplier-funded Regional Sale offer of 24%; both apply (best Meesho-funded + best supplier-funded). With user id 495072252 there is additionally a Meesho-funded offer named MALL_VRS at 69% that is NOT served from the offers side — ask who owns it. By design.",
+   "resolver": "Atul Parthasarathy",
+   "asked_ist": "2026-08-16 10:34",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1786856643749049",
+   "type": "by-design",
+   "class": "multiple-offers"
+  }
+ },
+ {
+  "id": "c444",
+  "question": "@offers-oncall We have uploaded and processed disable scraps for some mall PIDs, but few of them are still live on the app, and not disabled. Could you please help here? Sample PIDs: 465173553, 503692210 (asked on 2026-09-01)",
+  "env": "prd",
+  "expect": "No offers are coming from the offers side; all offers on these PIDs are validated disabled. The 'discount' seen on the app is the product's own price (Rs 210), not an offer. By design / not an offers issue.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c444",
+   "ttr_min": 21,
+   "first_oncall_reply_min": 20,
+   "human_answer": "No offers are coming from the offers side; all offers on these PIDs are validated disabled. The 'discount' seen on the app is the product's own price (Rs 210), not an offer. By design / not an offers issue.",
+   "resolver": "Om Maind",
+   "asked_ist": "2026-09-01 15:59",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1788258545465329",
+   "type": "by-design",
+   "class": "pricing-vs-offer"
+  }
+ },
+ {
+  "id": "c376",
+  "question": "@offers-oncall Sale locked deals is coming instead of NDP on clicking catnav tile. Please check this on an urgent basis. (asked on 2026-07-31)",
+  "env": "prd",
+  "expect": "Root cause: the offer table was uploaded against event 497, which had already expired. Offers are only created for an active event, so nothing was created for this flow and there were no NDP offers to show. The new flow was unaffected because STCG offers for the active event 507 were created on 15 Jul. The panel cannot create offers on an expired event; the job status should have been ERROR, not C",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c376",
+   "ttr_min": 38,
+   "first_oncall_reply_min": 4,
+   "human_answer": "Root cause: the offer table was uploaded against event 497, which had already expired. Offers are only created for an active event, so nothing was created for this flow and there were no NDP offers to show. The new flow was unaffected because STCG offers for the active event 507 were created on 15 Jul. The panel cannot create offers on an expired event; the job status should have been ERROR, not COMPLETED.",
+   "resolver": "Om Maind",
+   "asked_ist": "2026-07-31 20:24",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1785509665218699",
+   "type": "data-issue",
+   "class": "serving-wrong-offer"
+  }
+ },
+ {
+  "id": "c201",
+  "question": "@offers-oncall Table: scrap.sample_scrap_with_some_discounts / Offer Name - Exclusive Offers / Event ID: 505. Parkavi has created this offer (uploaded as a scrap table, not an Excel file). The offer is not visible to us. Please look into this and resolve. (asked on 2026-06-25)",
+  "env": "prd",
+  "expect": "On-call could not see any offers created for event 505 by that uploader on the panel; asked to re-upload the table and trigger the offer creation flow (next day), and to create the new table with offer start time 3 PM. Root cause not stated (unresolved).",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c201",
+   "ttr_min": 1152,
+   "first_oncall_reply_min": 34,
+   "human_answer": "On-call could not see any offers created for event 505 by that uploader on the panel; asked to re-upload the table and trigger the offer creation flow (next day), and to create the new table with offer start time 3 PM. Root cause not stated (unresolved).",
+   "resolver": "Priyanshu Gupta",
+   "asked_ist": "2026-06-25 18:07",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1782391056854619",
+   "type": "manual-action",
+   "class": "offer-not-visible"
+  }
+ },
+ {
+  "id": "c241",
+  "question": "@offers-oncall I'm trying to disable some FOD offers from the admin panel but they are still showing active. Tried it thrice. e.g. d30d3c4a-2db8-4684-a107-7c017a14264c, f5dd0c69-91d1-4255-b122-6c569a9ea30c, d1ee7ca7-7113-4301-98bf-62b26d1bc3b8 and more (event 319). Please take a look urgently, these are causing spend leakage. (asked on 2026-07-03)",
+  "env": "prd",
+  "expect": "On-call disabled the offers in the DB (13:23) but they kept redeeming because they were cached; cache was manually flushed (14:45) and redemptions stopped (15:31). RCA (7 Jul): event 319 had been extended past its original end date (June → Dec), which makes admin-panel disables fail silently for that event; further disables for 319 must go through on-call, and a new event id should be used instead",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c241",
+   "ttr_min": 141,
+   "first_oncall_reply_min": 17,
+   "human_answer": "On-call disabled the offers in the DB (13:23) but they kept redeeming because they were cached; cache was manually flushed (14:45) and redemptions stopped (15:31). RCA (7 Jul): event 319 had been extended past its original end date (June → Dec), which makes admin-panel disables fail silently for that event; further disables for 319 must go through on-call, and a new event id should be used instead of extending.",
+   "resolver": "Padam Mantry (mitigation); Rohit Ranjan (RCA 7 Jul)",
+   "asked_ist": "2026-07-03 12:24",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1783061649861759",
+   "type": "manual-action",
+   "class": "panel-ui"
+  }
+ },
+ {
+  "id": "c454",
+  "question": "@offers-oncall Any issue or change going on?? seeing multiple offer related failures in fetch and redemption (OfferApplyFailedUserNotPartOfAudienceException spikes). (asked on 2026-09-06)",
+  "env": "prd",
+  "expect": "Cause: the AB (experimentation) service's latency baseline shifted from ~18.5 ms to 50 ms+ with spikes; the redemption flow fetches the user's audiences from AB to validate FOD/other constructs, so when AB fails redemption fails (OfferApplyFailedUserNotPartOfAudienceException) and fetch sees timeouts/forced success. Not related to the WaaS offers toggle. Raised with the AB team (#tech-incident-man",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c454",
+   "ttr_min": 434,
+   "first_oncall_reply_min": 1,
+   "human_answer": "Cause: the AB (experimentation) service's latency baseline shifted from ~18.5 ms to 50 ms+ with spikes; the redemption flow fetches the user's audiences from AB to validate FOD/other constructs, so when AB fails redemption fails (OfferApplyFailedUserNotPartOfAudienceException) and fetch sees timeouts/forced success. Not related to the WaaS offers toggle. Raised with the AB team (#tech-incident-management thread), war room; settled ~20:07 IST with further small spikes at 22:06 and 22:40.",
+   "resolver": "Padam Mantry (diagnosis); AB team (fix)",
+   "asked_ist": "2026-09-06 12:53",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1788679421696639",
+   "type": "escalated",
+   "class": "infra-capacity"
+  }
+ },
+ {
+  "id": "c467",
+  "question": "@offers-oncall We saw FOD offer redemption drop suddenly between 6:45AM to 8:15AM today. Did anything break on your end? (asked on 2026-09-15)",
+  "env": "prd",
+  "expect": "Not an offers bug: an MLP (platform) incident impacted the pricing and offers flow in that window, so a bulk of the traffic could not be served; evidence = Envoy gRPC RPS dip and client-abort panels for prd-offer-platform-primary (00:15–03:20 UTC); offers is a P1 service and does not block orders. Reference threads in #tech-incident-management.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c467",
+   "ttr_min": 81,
+   "first_oncall_reply_min": 31,
+   "human_answer": "Not an offers bug: an MLP (platform) incident impacted the pricing and offers flow in that window, so a bulk of the traffic could not be served; evidence = Envoy gRPC RPS dip and client-abort panels for prd-offer-platform-primary (00:15–03:20 UTC); offers is a P1 service and does not block orders. Reference threads in #tech-incident-management.",
+   "resolver": "Hiran S V",
+   "asked_ist": "2026-09-15 12:29",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1789455584007169",
+   "type": "escalated",
+   "class": "infra-capacity"
+  }
+ },
+ {
+  "id": "c033",
+  "question": "@offers-oncall we were facing errors while creating FOD offers on mall products, can someone please help here. Offer: Meesho Funded Offer of 10% up to 30 on a cart level, Audience ID: 162567, Event ID: 501. (asked on 2026-06-11)",
+  "env": "prd",
+  "expect": "Event 501 has expired; offers cannot be created for an expired event. Test with an active/live event id. (Took a day: on-call first asked for the offer details.)",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c033",
+   "ttr_min": 1354,
+   "first_oncall_reply_min": 25,
+   "human_answer": "Event 501 has expired; offers cannot be created for an expired event. Test with an active/live event id. (Took a day: on-call first asked for the offer details.)",
+   "resolver": "Om Maind",
+   "asked_ist": "2026-06-11 18:28",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1781182734419779",
+   "type": "by-design",
+   "class": "event-config"
+  }
+ },
+ {
+  "id": "c460",
+  "question": "@offers-oncall SID-156152 Issue - ERROR IN SALE PARTICIPATION. Supplier: Nandana Collections, issue type: supplier opt-in issue. (asked on 2026-09-10)",
+  "env": "prd",
+  "expect": "This supplier has all products valid: false (supplier-product documents for the opt-in are invalid), hence the participation error.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c460",
+   "ttr_min": 47,
+   "first_oncall_reply_min": 47,
+   "human_answer": "This supplier has all products valid: false (supplier-product documents for the opt-in are invalid), hence the participation error.",
+   "resolver": "Saket Sarraf",
+   "asked_ist": "2026-09-10 15:46",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1789035378121619",
+   "type": "by-design",
+   "class": "offer-not-visible"
+  }
+ },
+ {
+  "id": "c397",
+  "question": "@offers-oncall SID: 225629, Issue Type: supplier opt-in issue. Issue in participating in the MBS sale event. 'Something went wrong while adding products please try again' shows up (new panel). (asked on 2026-08-13)",
+  "env": "prd",
+  "expect": "v2/discount-submission/batch was failing. Pre-prod repro with the same request body: the request failed because one product was submitted without a BRP discount even though a BRP price exists; the FE builds the request from the product-enrichment response, whose price data comes from product-amplifyr (raised with p-amp). Told the reporter it is a transient downstream error and to have the supplier",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c397",
+   "ttr_min": 1521,
+   "first_oncall_reply_min": 293,
+   "human_answer": "v2/discount-submission/batch was failing. Pre-prod repro with the same request body: the request failed because one product was submitted without a BRP discount even though a BRP price exists; the FE builds the request from the product-enrichment response, whose price data comes from product-amplifyr (raised with p-amp). Told the reporter it is a transient downstream error and to have the supplier retry.",
+   "resolver": "Gaurav . (Sandesh: FE/Kibana)",
+   "asked_ist": "2026-08-13 11:46",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1786601798595009",
+   "type": "escalated",
+   "class": "wdrp"
+  }
+ },
+ {
+  "id": "c344",
+  "question": "@offers-oncall TID 785128126705 SID 4469018 — The supplier wants to participate in the sale, but the price shown for the flash sale is very low: the price is 437 in the Base Sale and 360 in the flash sale. Supplier issue type: supplier opt-in issue. (asked on 2026-07-28)",
+  "env": "prd",
+  "expect": "Base and flash are different sale events with separate prices. On-call fixed the price (1 Aug) and the supplier has to add the products to the flash sale again. (First reply after 2.3 h; resolved after 4 days of follow-ups.)",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c344",
+   "ttr_min": 5654,
+   "first_oncall_reply_min": 140,
+   "human_answer": "Base and flash are different sale events with separate prices. On-call fixed the price (1 Aug) and the supplier has to add the products to the flash sale again. (First reply after 2.3 h; resolved after 4 days of follow-ups.)",
+   "resolver": "Aniket Maitra",
+   "asked_ist": "2026-07-28 11:49",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1785219566964459",
+   "type": "manual-action",
+   "class": "pricing-vs-offer"
+  }
+ },
+ {
+  "id": "c345",
+  "question": "@offers-oncall Ticket ID 784972706929 SID 3733228 — WDRP price is ₹58, but under the promotion it shows as ₹2 for the Catalog ID 399438680. Please check. Supplier issue type: supplier opt-in issue. (asked on 2026-07-28)",
+  "env": "prd",
+  "expect": "Not an offers bug: the panel shows pricing data from product-amplifyr (POST /api/1.0/product-aggregation, supplierPricing) and the pricing service returns basicReturnPrice.inputPrice = 2 for product 828432556 (premiumReturnPrice 59) — i.e. the supplier's own BRP input price is ₹2 (pricing team confirmed via price-agg-go-widget FetchProductPriceDetails). Routed to the pricing team; if the opt-in wi",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "c345",
+   "ttr_min": 14786,
+   "first_oncall_reply_min": 14717,
+   "human_answer": "Not an offers bug: the panel shows pricing data from product-amplifyr (POST /api/1.0/product-aggregation, supplierPricing) and the pricing service returns basicReturnPrice.inputPrice = 2 for product 828432556 (premiumReturnPrice 59) — i.e. the supplier's own BRP input price is ₹2 (pricing team confirmed via price-agg-go-widget FetchProductPriceDetails). Routed to the pricing team; if the opt-in window has passed, offers cannot help. (Ten days to answer.)",
+   "resolver": "Satvik Dubey (diagnosis) → pricing team (Mayank Badgotya, Yukta Rajapur)",
+   "asked_ist": "2026-07-28 11:52",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1785219740565669",
+   "type": "escalated",
+   "class": "wdrp"
+  }
+ },
+ {
+  "id": "h1",
+  "question": "sid- 1961673, Supplier name- U.N.T Collection. Issue - winter mela sale: only one product is eligible but the supplier says he is selling many other winter-wear products. (asked on 2026-12-03)",
+  "env": "prd",
+  "expect": "By design: the Winter Mela opt-in is a leadlist opt-in and only one of this supplier's products is eligible for it, so only one shows in the opt-in. (Nothing to fix; a supplier-comprehension gap to track.)",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h1",
+   "ttr_min": 16,
+   "first_oncall_reply_min": 16,
+   "human_answer": "By design: the Winter Mela opt-in is a leadlist opt-in and only one of this supplier's products is eligible for it, so only one shows in the opt-in. (Nothing to fix; a supplier-comprehension gap to track.)",
+   "resolver": "Saket Sarraf",
+   "asked_ist": "2026-12-03 17:21",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1796298667954379",
+   "type": "by-design",
+   "class": "offer-not-visible"
+  }
+ },
+ {
+  "id": "h2",
+  "question": "@offers-oncall DD (Meesho Daily Deals) were sunset on 1st December, but still there is some leakage (>1000 orders placed on 1st Dec and 2nd Dec). Please resolve this issue. (asked on 2026-12-03)",
+  "env": "prd",
+  "expect": "On-call asked for the event / opt-in / offer ids: DD events 573 (opt-ins 476/477/478, Main) and 571 (475, Extended). The last offers for events 571 and 573 (Bonus Daily Deals / Meesho Daily Deals) ended 2026-11-30 23:59:59 IST (silver.msg_offer_platform__offer_platform_offer), and offer-serving metrics for those event ids drop to zero at 1 Dec 00:00 — so offers were not served in Dec; to debug the",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h2",
+   "ttr_min": 148,
+   "first_oncall_reply_min": 12,
+   "human_answer": "On-call asked for the event / opt-in / offer ids: DD events 573 (opt-ins 476/477/478, Main) and 571 (475, Extended). The last offers for events 571 and 573 (Bonus Daily Deals / Meesho Daily Deals) ended 2026-11-30 23:59:59 IST (silver.msg_offer_platform__offer_platform_offer), and offer-serving metrics for those event ids drop to zero at 1 Dec 00:00 — so offers were not served in Dec; to debug the <1000 Dec orders on-call needs the offer ids applied on those orders. Unresolved pending that data.",
+   "resolver": "Atul Parthasarathy / Rohit Ranjan (pending offer ids)",
+   "asked_ist": "2026-12-03 13:24",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1796284457664789",
+   "type": "unresolved",
+   "class": "serving-wrong-offer"
+  }
+ },
+ {
+  "id": "h3",
+  "question": "@offers-oncall SID : 34046, Supplier Name : PACHIBA ENTERPRISE. Issue: supplier has multiple winter catalogs but only one catalog shows to participate in the Winter Mela Sale. Please validate so the supplier can add more catalogs. Issue type: supplier opt-in issue. (asked on 2026-12-02)",
+  "env": "prd",
+  "expect": "By design: this opt-in was opened for a single product only (leadlist opt-in), so only that catalog is offered for participation.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h3",
+   "ttr_min": 1828,
+   "first_oncall_reply_min": 1828,
+   "human_answer": "By design: this opt-in was opened for a single product only (leadlist opt-in), so only that catalog is offered for participation.",
+   "resolver": "Saket Sarraf",
+   "asked_ist": "2026-12-02 10:18",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1796186927321739",
+   "type": "by-design",
+   "class": "offer-not-visible"
+  }
+ },
+ {
+  "id": "h4",
+  "question": "@offers-oncall Last night, the Mall table for December month BAU offers was uploaded at 10:56 PM with a quantum of 336,507 and the table got stuck at 99%. Could you please look into this? (asked on 2026-11-28)",
+  "env": "prd",
+  "expect": "About 2.2k of the 336,507 rows failed while processing (a cache error, ~0.5% of rows); the rest were created, which is why the job stays at 99%. Action: reconcile the table against gold.offers_master_updated and re-upload the rows without offers as a NEW table (BizOps found 9 rows); a fix for the partial failure is in progress. The same happened to the 30 Nov re-upload (317,411 rows) — offers crea",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h4",
+   "ttr_min": 2985,
+   "first_oncall_reply_min": 2985,
+   "human_answer": "About 2.2k of the 336,507 rows failed while processing (a cache error, ~0.5% of rows); the rest were created, which is why the job stays at 99%. Action: reconcile the table against gold.offers_master_updated and re-upload the rows without offers as a NEW table (BizOps found 9 rows); a fix for the partial failure is in progress. The same happened to the 30 Nov re-upload (317,411 rows) — offers created, bar stuck at 99%.",
+   "resolver": "Bhavya Boda / Saket Sarraf",
+   "asked_ist": "2026-11-28 09:19",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1795837770099409",
+   "type": "bug (partial rows failed on a cache error)",
+   "class": "upload-scrap-table"
+  }
+ },
+ {
+  "id": "h5",
+  "question": "@offers-oncall TID : 795407008723 SID 5146081 — VOS: when the supplier tries to participate and gives a flash discount for the products, submit fails with 'Please resolve validation errors before submitting', but no errors are shown. Issue type: supplier opt-in issue. (asked on 2026-11-26)",
+  "env": "prd",
+  "expect": "The flash discounts are fine; the problem is in the BASE sale: the rule is that after discount the WDRP price must be lower than the Meesho price, and in base the WDRP discount is 0% — 500gm: Meesho ₹127 (after 15%) vs WDRP ₹140; 1Kg: Meesho ₹212 vs WDRP ₹240. Fix: in the base sale increase the WDRP discount until WDRP is below the Meesho price, then add the products to flash again.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h5",
+   "ttr_min": 3300,
+   "first_oncall_reply_min": 3300,
+   "human_answer": "The flash discounts are fine; the problem is in the BASE sale: the rule is that after discount the WDRP price must be lower than the Meesho price, and in base the WDRP discount is 0% — 500gm: Meesho ₹127 (after 15%) vs WDRP ₹140; 1Kg: Meesho ₹212 vs WDRP ₹240. Fix: in the base sale increase the WDRP discount until WDRP is below the Meesho price, then add the products to flash again.",
+   "resolver": "Bhavya Boda",
+   "asked_ist": "2026-11-26 09:40",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1795666215959539",
+   "type": "by-design",
+   "class": "wdrp"
+  }
+ },
+ {
+  "id": "h6",
+  "question": "@offers-oncall SID- 805569, Supplier Name- Shiv Mahadev Enterprises. Issue - ERROR in file uploading. Issue type: supplier opt-in issue. (asked on 2026-11-04)",
+  "env": "prd",
+  "expect": "No backend logs for this supplier, and no frontend logs either (supplier-platform-web Kibana, 404 filter) — i.e. no upload attempt reached the services in that window. Asked the reporter whether the supplier actually retried; unresolved (needs the time of the attempt / a retry).",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h6",
+   "ttr_min": 206,
+   "first_oncall_reply_min": 155,
+   "human_answer": "No backend logs for this supplier, and no frontend logs either (supplier-platform-web Kibana, 404 filter) — i.e. no upload attempt reached the services in that window. Asked the reporter whether the supplier actually retried; unresolved (needs the time of the attempt / a retry).",
+   "resolver": "Aniket Maitra (BE) / Sandesh (FE)",
+   "asked_ist": "2026-11-04 13:53",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1793780609331189",
+   "type": "unresolved",
+   "class": "supplier-optin-error"
+  }
+ },
+ {
+  "id": "h7",
+  "question": "@offers-oncall In which experiments does a BRP order get the premium (PRP-like) return experience? We thought only the 0-1 BRP experiment (first order) did, but user 22847906 got the premium experience on his ~740th order (sub order 304875608831809735_1; the discounts show a BNPL OFFER 7c7cbdc0-c3ff-4724-818a-772fe77e82f3 with identifier ZERO_ONE_BRP and the July MISS Flash Sale offer). Does ZERO_ONE_BRP only consider first-order users? (asked on 2026-11-16)",
+  "env": "prd",
+  "expect": "Nothing on the offers side checks 'first order': whether an offer applies depends only on the offer's audience. The ZERO_ONE_BRP offer (7c7cbdc0-…) was created by Pranjal Gautam — the audience definition is his to confirm; routed to him.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "h7",
+   "ttr_min": 1000,
+   "first_oncall_reply_min": 1000,
+   "human_answer": "Nothing on the offers side checks 'first order': whether an offer applies depends only on the offer's audience. The ZERO_ONE_BRP offer (7c7cbdc0-…) was created by Pranjal Gautam — the audience definition is his to confirm; routed to him.",
+   "resolver": "Thomas Rahul",
+   "asked_ist": "2026-11-16 17:30",
+   "permalink": "https://meesho.slack.com/archives/C032Q9TMH2A/p1794830414140329",
+   "type": "routed",
+   "class": "other"
+  }
+ }
+]

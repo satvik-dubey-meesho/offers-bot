@@ -362,6 +362,38 @@ def test_event_snapshot_verdict():
     assert r["state"] == "UNKNOWN" and not r["offer_platform_view"]["present_in_offer_platform"], r["verdict"]
 
 
+class _FakeRedeem:
+    def __init__(self, names): self.tools = {"ucl": set()}
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): return False
+    async def call(self, server, tool, args):
+        if tool == "prometheus_fetch_raw":
+            return {"data": "| Timestamp | Value |\n|---|---|\n| 2026-11-30T20:00:00+05:30 | 0.0000 |\n| 2026-11-30T23:00:00+05:30 | 1.2000 |\n| 2026-12-01T00:10:00+05:30 | 0.0000 |", "explore_url": "https://grafana-prd.meeshogcp.in/explore?x"}
+        return {"summary": "- **series{exported_type=\"573\"}**: 1 points, min=400.0000, max=400.0000, avg=400.0000\n- **series{exported_type=\"fod\"}**: 1 points, min=900.0000, max=900.0000, avg=900.0000"}
+
+
+def test_event_serving_redemptions():
+    real = log_tools._Sessions
+    log_tools._Sessions = _FakeRedeem
+    try:
+        r = asyncio.run(event_tools.event_serving(None, "573", from_ist="2026-11-30 20:00", to_ist="2026-12-01 03:00"))
+    finally:
+        log_tools._Sessions = real
+    assert r["redeeming"] and r["first_redemption_ist"] == "2026-11-30 23:00 IST" and r["last_redemption_ist"] == "2026-11-30 23:00 IST" and r["peak_per_s"] == 1.2, r
+    assert r["events_redeeming_in_window"] == ["573", "fod"] and 'exported_type="573"' in r["query"]
+
+
+def test_wdrp_rule_matches_supplier_optin_go():
+    # 26 Nov 2026 SID 5146081: base sale WDRP 0 %, Meesho 15 %: 500gm Meesho 150→127 vs WDRP 140; 1Kg 250→212 vs WDRP 240
+    prices = {"p500": {"brp": 140, "prp": 150}, "p1k": {"brp": 240, "prp": 250}, "ok": {"brp": 80, "prp": 150}}
+    disc = {"p500": {"brp": 0, "prp": 15}, "p1k": {"brp": 0, "prp": 15}, "ok": {"brp": 0, "prp": 15}, "nodisc": {"brp": 5, "prp": 0}}
+    rows = {r["product_id"]: r for r in offers_tools.wdrp_rule({**prices, "nodisc": {"brp": 10, "prp": 20}}, disc)}
+    assert rows["p500"]["result"] == "FAIL" and rows["p500"]["wdrp_after"] == 140 and rows["p500"]["meesho_after"] == 127 and "must be less than Meesho price after discount (127.00)" in rows["p500"]["why"], rows["p500"]
+    assert rows["p1k"]["result"] == "FAIL" and rows["p1k"]["fix"].startswith("raise the WDRP discount to ≥ 12%"), rows["p1k"]
+    assert rows["ok"]["result"] == "PASS" and rows["nodisc"]["result"] == "SKIPPED"
+    assert offers_tools._floor_disc(100, 7) == 93          # multiply before dividing: 100*(93)/100 = 93, not 92
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

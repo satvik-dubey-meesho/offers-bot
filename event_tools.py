@@ -444,3 +444,48 @@ async def event_snapshot(client, event_id: str, minutes: int = 60, from_ist: str
                      "then kibana_errors(deployable='offer-platform', query='\"could not resolve every event\"') for the lines and a pid/sid, "
                      "pom_snapshot(pid, sid) to show the offers that still reference the event, and #offers-infra-alerts for the GRPC_5XX alerts. "
                      "Known case E1 (3 Dec 2026, event 1020) in references/known-cases.md has the fix and the Do line.")}
+
+
+# ------------------------------------------------------------------ redemptions per event (OFFER_REDEEMED_value{exported_type=<event id>})
+REDEEM_METRIC = "OFFER_REDEEMED_value"
+
+
+async def event_serving(client, event_id: str, minutes: int = 180, from_ist: str = "", to_ist: str = "") -> dict:
+    """Did offers of an event actually redeem in a window? OFFER_REDEEMED_value{exported_type="<event_id>"} (the Golang
+    dashboard's 'Redemption Metrics - per eventIds'; exported_type is the event id, or fod / bnpl). Answers 'offers of
+    event X still applying after the sunset?' and 'is the sale event live for users?' from the serving side, not config."""
+    ot = _ot()
+    eid = str(event_id).strip()
+    now = time.time()
+    to = ot._parse_ist(to_ist) if to_ist else now
+    frm = ot._parse_ist(from_ist) if from_ist else to - int(minutes or 180) * 60
+    span = max(60, int(to - frm))
+    f = "%Y-%m-%dT%H:%M:%S"
+    start_s, end_s = datetime.fromtimestamp(frm, ot.IST).strftime(f), datetime.fromtimestamp(to, ot.IST).strftime(f)
+    step = 60 if span <= 3600 else 300 if span <= 6 * 3600 else 600
+    q = f'sum(rate({REDEEM_METRIC}{{exported_type="{eid}"}}[5m]))'
+    q_all = f'sum by (exported_type) (increase({REDEEM_METRIC}[{span}s]))'
+    async with _lt()._Sessions(["ucl"]) as S:
+        raw, allev = await asyncio.gather(
+            S.call("ucl", "prometheus_fetch_raw", {"query": q, "start": start_s, "end": end_s, "step": step}),
+            S.call("ucl", "prometheus_run_query", {"query": q_all, "start": end_s, "end": end_s, "step": 60}))
+    if isinstance(raw, dict) and raw.get("error") and isinstance(allev, dict) and allev.get("error"):
+        return {"event_id": eid, "error": raw["error"], "query": q, "fix": "run mcp__ucl__prometheus_fetch_raw with `query` directly"}
+    rows = _parse_raw_table(raw) if not (isinstance(raw, dict) and raw.get("error")) else []
+    nz = [(ts, v) for ts, v in rows if v > 0]
+    others: list = []
+    _parse_summary(allev, others)
+    seen = sorted({str(l.get("exported_type")) for l, r in others if (r.get("max") or 0) > 0})
+    out = {"event_id": eid, "window_ist": f"{ot._ist(int(frm * 1000))} → {ot._ist(int(to * 1000))}", "query": q,
+           "points": len(rows), "redeeming": bool(nz),
+           "first_redemption_ist": (nz[0][0][:16].replace("T", " ") + " IST") if nz else "",
+           "last_redemption_ist": (nz[-1][0][:16].replace("T", " ") + " IST") if nz else "",
+           "peak_per_s": round(max((v for _, v in rows), default=0.0), 3), "avg_per_s": round(sum(v for _, v in rows) / len(rows), 4) if rows else 0.0,
+           "events_redeeming_in_window": seen,
+           "explore_url": (raw.get("explore_url") if isinstance(raw, dict) else "") or (allev.get("explore_url") if isinstance(allev, dict) else "") or "",
+           "read": ("redeeming=true with first/last times = offers of this event WERE applied in the window (serving-side proof); "
+                    "redeeming=false and the id absent from events_redeeming_in_window = no redemption recorded under this event id — "
+                    "then the leakage, if real, needs the offer ids from the affected orders (step 0 of an order-leakage question).")}
+    if not rows and not nz:
+        out["note"] = f"no series for exported_type=\"{eid}\" in the window (the metric only carries event ids that redeemed; fod / bnpl are labelled by name)"
+    return out

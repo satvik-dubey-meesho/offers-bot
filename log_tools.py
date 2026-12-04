@@ -383,3 +383,56 @@ async def kibana_logs(client, deployable: str = "offer-platform", query: str = "
             "kibana_url": url, "kibana": _link(url, label),
             "pivot": "kibana_logs(query='trace_id: \"<id>\"') follows one request; kibana_errors() explains the error patterns",
             **({"note": "0 lines — Elasticsearch lags 5–10 min; widen `minutes` or check the deployable name"} if not lines else {})}
+
+
+# ------------------------------------------------------------------ supplier-optin panel: what the panel logged for ONE supplier
+_VALIDATION_RX = re.compile(r"(price validation failed[^\"\n]*|final price order invalid[^\"\n]*|validation failed[^\"\n]*|invalid[^\"\n]{0,120}|not eligible[^\"\n]{0,120}|not found[^\"\n]{0,120})", re.I)
+_PID_RX = re.compile(r"product[ _]?(?:id)?[=: ]+(\d{6,})", re.I)
+_API_RX = re.compile(r"(/(?:api/)?v\d/[a-z0-9/_-]+|/discount-submission/[a-z-]+|/optin[a-z0-9/_-]*)", re.I)
+_STATUS_RX = re.compile(r"\b(?:status(?:_code)?|code)[=: ]+(4\d\d|5\d\d)\b", re.I)
+
+
+async def optin_panel_errors(client, supplier_id: str, minutes: int = 120, from_ist: str = "", to_ist: str = "",
+                             deployable: str = "supplier-optin-panel", max_logs: int = 40) -> dict:
+    """What supplier-optin-panel logged for one supplier: the exact validation message (with pid and prices), the failing
+    API path and HTTP status — the humans' decisive step on every 'error in sale participation' / WDRP ticket
+    (`namespace: "prd-supplier-optin-panel" AND "<sid>"` in Kibana)."""
+    sid = str(supplier_id).strip()
+    r = await kibana_logs(client, deployable=deployable, query=f'"{sid}"', minutes=minutes, level="any",
+                          max_logs=max_logs, from_ist=from_ist, to_ist=to_ist)
+    if r.get("error"):
+        return {"supplier_id": sid, **r}
+    validation, apis, statuses, pids, errors = [], {}, {}, set(), []
+    for l in r.get("lines") or []:
+        msg = l.get("message") or ""
+        for m in _VALIDATION_RX.finditer(msg):
+            v = m.group(1).strip().rstrip(".")
+            if v and v not in [x["message"] for x in validation]:
+                pm = _PID_RX.search(msg)
+                validation.append({"ts": l.get("ts"), "message": v[:300], "product_id": pm.group(1) if pm else "", "pod": l.get("pod")})
+        for m in _API_RX.finditer(msg):
+            apis[m.group(1)] = apis.get(m.group(1), 0) + 1
+        for m in _STATUS_RX.finditer(msg):
+            statuses[m.group(1)] = statuses.get(m.group(1), 0) + 1
+        for m in _PID_RX.finditer(msg):
+            pids.add(m.group(1))
+        if re.search(r"\berror\b|\bfailed\b|\bpanic\b", msg, re.I):
+            errors.append({"ts": l.get("ts"), "message": msg[:400]})
+    k = _cfg()[1]
+    classified = [{"message": e["message"][:200], **{kk: vv for kk, vv in classify(e["message"], k).items() if kk in ("dependency", "failure", "fallback")}} for e in errors[:6]]
+    what = []
+    if validation:
+        what.append(f"{len(validation)} validation rejection(s): " + "; ".join(v["message"][:140] for v in validation[:3]))
+    if statuses:
+        what.append("HTTP " + ", ".join(f"{s}×{n}" for s, n in sorted(statuses.items())))
+    if apis:
+        what.append("APIs: " + ", ".join(f"{a}×{n}" for a, n in sorted(apis.items(), key=lambda kv: -kv[1])[:4]))
+    if not (r.get("lines") or []):
+        what.append(f"no panel lines for supplier {sid} in {r.get('window_ist')} — the supplier may not have retried in this window (widen minutes / set from_ist to the ticket time); ES keeps ~2 days")
+    return {"supplier_id": sid, "deployable": deployable, "window_ist": r.get("window_ist"), "total_hits": r.get("total_hits"),
+            "what": " · ".join(what) or "lines present but no validation / error text — read `lines`",
+            "validation_errors": validation[:10], "api_paths": apis, "http_statuses": statuses, "product_ids_seen": sorted(pids)[:20],
+            "error_lines": classified, "lines": (r.get("lines") or [])[:12], "kibana_url": r.get("kibana_url"), "kibana": r.get("kibana"),
+            "read": ("validation_errors[*].message is the exact reason the panel rejected the supplier (quote it, with the product_id and the two "
+                     "prices); api_paths/http_statuses say where it failed (e.g. /discount-submission/batch 400). Then optin_input_discounts / "
+                     "optin_supplier_products for the product to show the numbers; the fix is usually the supplier's own price/discount.")}

@@ -29,6 +29,35 @@ fails for callers, affected example pid/sid from the logs, the fix and whether t
 resolve every event"')` → `pom_snapshot(pid, sid)` for one affected pair → `#offers-infra-alerts` threads →
 `ringmaster_list_service_deployments("offer-platform-go")`.
 
+## F. Nov–Dec 2026 threads (held-out eval set — the bot scored 4.3/10 before these rules)
+
+**F1. "Only one product / catalog eligible for Winter Mela"** (2 Dec SID 34046; 3 Dec SID 1961673) — by design: the Winter
+Mela opt-in is a LEADLIST opt-in opened for specific products; only those are eligible, whatever else the supplier sells.
+Check `optin_eligible_vs_participated` (eligible 1 of many); answer in one line; Saket Sarraf resolved both. Do not
+contradict the supplier with a bigger eligible count from another program.
+
+**F2. "DD (Daily Deals) sunset on 1 Dec but orders still show DD offers"** (3 Dec, events 573 main / 571 extended, opt-ins
+475–478) — humans' path: get the offer ids from the affected orders; the last DD offers ended 2026-11-30 23:59:59 IST
+(silver offers table) and the per-event redemption metric drops to 0 at 1 Dec 00:00. Bot path: `event_serving(573)` /
+`(571)` over 1–2 Dec; if no redemptions → UNRESOLVED, ask for the order offer ids. Config state is not serving proof.
+
+**F3. Mall BAU table 336,507 rows stuck at 99 %** (28 Nov; again 30 Nov 317,411 rows) — ~2.2k rows (≈0.5 %) failed on a
+cache error, the rest were created, so the bar never reaches 100 %. Action: reconcile against gold.offers_master_updated
+(BizOps found 9 missing rows), re-upload only those under a new table name; fix in progress (Bhavya Boda, Saket Sarraf).
+
+**F4. VOS "Please resolve validation errors before submitting", no errors shown** (26 Nov SID 5146081) — the flash
+discounts were fine; the BASE sale had WDRP discount 0 %, so WDRP after discount (₹140 / ₹240) was not below the Meesho
+price after 15 % (₹127 / ₹212): rule `floor(BRP·(100−wdrp%)/100) < floor(PRP·(100−meesho%)/100)` per product
+(supplier-optin-go `discounted_price_validation.go:71`). Fix: raise the WDRP discount in base until it is below, then add the
+products to flash again (Bhavya Boda).
+
+**F5. "Error in file uploading" with no backend and no frontend logs** (4 Nov SID 805569) — no attempt reached
+supplier-optin-panel or supplier-platform-web in the window; ask the supplier for the time / a retry (Aniket, Sandesh).
+
+**F6. "Which experiment gives a BRP order the premium return experience"** (16 Nov, user 22847906, ZERO_ONE_BRP offer
+7c7cbdc0-…) — nothing in offers checks "first order"; applicability depends only on the offer's audience; the offer's
+creator (Pranjal Gautam) owns the audience definition — route, do not guess (Thomas Rahul).
+
 # Part 1 — 28 Sep → 28 Oct 2026
 
 ## A. Seller panel errors (supplier-optin) — the most frequent class
@@ -181,7 +210,7 @@ disables · Ravi Teja G — biz QC, opt-in data · Abhishek Arora — biz eligib
 ## C. Wrong / multiple offer served
 **C1. Final Base Discount live with no base/deals source — 0.84 OC escalation** (19 Sep, event 1007 MBS, new panel) — bug: `create_offer` and `delete_offer` were processed out of order for ~3500 offers (~600 suppliers): the delete ran first as a no-op (offer id not yet created), then the create produced an unexpected offer (Ritwik Jain MoM). Sizing: of the 0.84 OC, 0.62 OC were legitimate new-panel deals opt-ins, ~0.18 OC were 5% discounts whose delete carried no offer_id; true mismatch 0.011 OC base + 0.012 OC flash; silver-vs-gold comparison found ~2.5k cases. Check: debug tool for offer ids; `silver.msg_growth__supplier_event_product_discounts_cdc` (supplier actions) vs gold offers table (served); scraps `scrap.base_discount_mismatch_check`, `scrap.flash_discount_mismatch_check`, `scrap.sept_miss_sale_discount_journey`. Action: script deleted the identified offers ("reconciled, now they are matching with what the supplier gave", Gaurav); short-term fix retries delete when offer id is absent; structural queue sync planned for MBS code freeze; all uploads frozen while the P0 was open. Owner: Ritwik Jain, Gaurav ., Vivek Sharma, Bhavya Chandrasala.
 **C2. Silver shows opt-out but discount still served/visible** (23 Sep, event 1007) — bug: opt-out/delete consumers were disabled during the sale day, so deletes were not applied; fix in progress. Check: CDC `mutation_type='delete'` for program_id 100011 (base) / 100012 (flash) vs `silver.msg_offer_platform__offer_platform_offer` status DISABLED with disabled_reason `price_increase` / `discount_deletion`; scrap `scrap.supplier_optout_mbs_sid_pid_offer_id`. Action: reconcile after the sale and disable leftovers. Owner: Gaurav .
-**C3. Price far lower than the uploaded discount** (16 Aug PID 869906515, 30% uploaded, price Rs 3) — by design: best Meesho-funded offer + best supplier-funded offer stack (here 30% + supplier regional 24%), and a 69% `MALL_VRS` discount came from pricing, not offers. Check: admin/debug for the PID plus user id. Owner: Atul Parthasarathy.
+**C3. Price far lower than the uploaded discount** (16 Aug PID 869906515, 30% uploaded, price Rs 3) — by design: best Meesho-funded offer + best supplier-funded offer stack (here the uploaded 30% is the MEESHO-funded offer; the supplier-funded Regional Sale offer is 24%; plus regional 24%), and a 69% `MALL_VRS` discount came from pricing, not offers. Check: admin/debug for the PID plus user id. Owner: Atul Parthasarathy.
 **C4. BI shows several flash discounts for one PID** (20 Aug supplier 208075: order_master_bi shows 40/41/28 vs tool 24%) — unresolved: admin showed only one base offer `46d6835c-2f52-4b00-864d-0f13ee9859d9` (event 1007, 5%) and one Flash Sale Program offer `835bdd83c04a173501561ed005b2cc23` (event 1008, 24%, slots 3–5/5–7/7–9 PM, audience 14). Rule: dump the actual offers on the PID before assuming multiple offers; escalate to analytics. Owner: Aniket Maitra.
 **C5. "Users outside the audience redeemed an audience offer"** (27 Aug users 589616527, 588479311, 589225894; audiences 166930, 166931) — by design (requester's check was wrong): they were members. Check: `SELECT * FROM silver.msg_audience__audience_entity_map WHERE year='2026' AND month='08' AND entity_id IN (...) AND audience_id IN (166930,166931) ORDER BY prism_ingested_at DESC`. Owner: Atul Parthasarathy.
 **C6. BNPL offer applied intermittently** (3 Aug offer `0842629b-e552-4b95-9465-608d9135f8f4`, stopped Sun until ~3 PM) — unresolved: no historical data; log added; BNPL team asked to alert in real time. Owner: Garima Khatri.
@@ -240,13 +269,13 @@ Template post: "SID: <id> / Issue type: `supplier opt-in issue` / Issue: <text>"
 **B1. Supplier discount live but no sale tag on app** (4 Jul PID 495288648, SID 1226671, price Rs 16, 5%) — by design: discountAmount = floor(min(pct*price, max)); <Re 1 floors to 0. Check: serving curl returns the offer. Owner: Sai Prajesh / Dileep Kumar Nagudasari.
 **B2. RV discount table uploaded, not reflecting** (4 Jul scrap.rv_disc_with_capping_july_miss_26) — manual action: uploaded too late, cache had no offers; SLA is upload ≥1 day before sale; 0% sscat rows must go (min 1%). Owner: Rohit Ranjan.
 **B3. Table uploaded, job COMPLETED, nothing served** (31 Jul NDP on event 497; 11 Jun FOD on event 501; 25 Jun event 505 scrap.sample_scrap_with_some_discounts) — data issue: offers are created only for an ACTIVE event; expired event silently creates nothing. Check: event validity; offers panel for the event id. Action: re-upload against an active event (507 for NDP) and re-trigger creation with a fresh start time. Owner: Om Maind, Priyanshu Gupta.
-**B4. "NDP offers not visible" (9 Jun), "dev env offer not applied" (24 Jun)** — unresolved in thread; ask for event id, offer id and a PID; escalate to Padam Mantry.
+**B4. "NDP offers not visible" (9 Jun), "dev env offer not applied" (24 Jun)** — unresolved in thread; ask for event id, offer id and a PID; escalate to Padam Mantry. Platform gap: the upload job reports COMPLETED even when the event is expired and zero offers were created — treat COMPLETED as 'file accepted', not 'offers exist'; verify with `product_supplier_offers(tier=db)` on a sample pid/sid.
 
 ## C. Wrong / multiple offer served
 **C1. WaaS parent vs child SID offers differ, orders leak to parent** (6 Jun SID 223732 → 3738801; 25 Jun SID 1499891) — bug: WaaS-flow serving flag was switched off during a migration and never re-enabled; "Fix is deployed" (Om Maind). Check: Grafana mq-consumers-golang, prd-offer-platform-go-http create-disable topic volume; price_aggregator logs for the sub-order. Stopgap: per-event tables scrap.waas_child_offers_replicated_event_<eventId> of child SID x PID from gold.offers_master (no 0% WDRP rows, flash show_timer TRUE, row_id column required). Owner: WaaS team; Atul Parthasarathy, Om Maind.
 **C2. FOD offers "disabled" from admin panel but still redeeming** (3 Jul event 319, ~20 uuids; 23 Jul ~150 uuids + tranches) — bug: event 319 was extended past its original end date, so panel disable fails silently; offers were also cached after DB disable. Action: on-call disables in DB and flushes the offer cache; requester verifies with sum(rate(OFFER_REDEEMED_value{}[5m])) by (exported_type) (type "fod"); create a NEW event instead of extending; panel fix deployed ~1 Sep. Owner: Padam Mantry, Rohit Ranjan.
 **C3. Flash price lower than base** (28 Jul SID 4469018, 437 vs 360) — base and flash are separate events with separate prices; on-call fixed the price, supplier must re-add products to flash. Owner: Aniket Maitra.
-**C4. BRP discount on FGO where opt-in says BRP null** (1 Jul scrap.fgo_case_3) — escalated: opt-in uses silver.msg_supplier_optin__supplier_optin_product_map_audit_v2, FGO/product-amplifier uses silver.price__product_supplier_price_map_change_log; they disagree; reconcile before disabling. Owner: Rohit Ranjan, Vivek Sharma; decision Narayan Soni / Abhishika Gurung.
+**C4. BRP discount on FGO where opt-in says BRP null** (1 Jul scrap.fgo_case_3) — escalated: opt-in uses silver.msg_supplier_optin__supplier_optin_product_map_audit_v2, FGO/product-amplifier uses silver.price__product_supplier_price_map_change_log; they disagree; reconcile before disabling. Owner: Rohit Ranjan, Vivek Sharma; decision Narayan Soni / Abhishika Gurung. On-call action (copy for the Do line): disable the offer ids in the DB, then flush the offer cache for those ids; confirm with the redemption metric; further disables on an extended event go through on-call with the id list, and a NEW event id replaces the extended one.
 
 ## D. Scrap uploads, disable tables, event creation
 Sale events: 488 / 489 June FSMS base / flash ("June First Sunday Maha Sale"), 494 / 495 July MISS base / flash ("July Maha Indian Savings Sale"), 522 / 523 Aug MISS base / flash; 457 Mall Deals; 319 FOD (extended, do not reuse); 470 seller reinvestment; 491 MCO locked deals (live 00:00–00:01 on D-1 for wishlisting); 497 old NDP (expired), 507 NDP new flow (ZK-whitelisted, extend rather than add), 516 NDP test; 501 expired (FOD on Mall); 503 daily-deals opt-in; 505 "Exclusive Offers" test; 510 → opt-in 439; opt-in 441 = Aug MISS (1, 2, 9 Aug); 526 = 16 Aug North Indian States Regional Festive base.

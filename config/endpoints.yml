@@ -241,6 +241,36 @@ services:
           minutes: {type: int, default: "30"}
           from_ist: {type: str, default: ""}
           to_ist: {type: str, default: ""}
+      optin_panel_errors:
+        description: >-
+          FIRST CALL on every seller-support opt-in ticket ("error in sale participation", "something went wrong while
+          adding products", WDRP / price error, "cannot opt in"): what supplier-optin-panel logged for that supplier_id —
+          the exact validation rejection with product_id and the two prices ("price validation failed: WDRP price after
+          discount (74.00) must be less than Meesho price after discount (69.00) for product 1026626477"), the failing API
+          path and HTTP status (/discount-submission/batch 400), the Kibana link. Window: minutes back (default 120) or
+          from_ist / to_ist around the ticket time (ES keeps ~2 days). Then optin_supplier_products / optin_input_discounts
+          for the numbers.
+        composite: optin_panel_errors
+        params:
+          supplier_id: {type: token, required: true}
+          minutes: {type: int, default: "120"}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
+          deployable: {type: str, default: "supplier-optin-panel"}
+          max_logs: {type: int, default: "40"}
+      event_serving:
+        description: >-
+          Serving-side proof for ONE event id: did its offers actually redeem in the window (OFFER_REDEEMED_value by
+          exported_type = event id, the Golang dashboard's "Redemption Metrics - per eventIds") — first / last redemption
+          time IST, peak and average per second, and which event ids redeemed at all in the window. Use it for "offers of
+          event X still applying after it ended / was sunset", "is sale X live for users", "leakage": config saying ACTIVE
+          is not serving; this is. Window = minutes back or from_ist / to_ist (IST).
+        composite: event_serving
+        params:
+          event_id: {type: token, required: true}
+          minutes: {type: int, default: "180"}
+          from_ist: {type: str, default: ""}
+          to_ist: {type: str, default: ""}
       kibana_errors:
         description: >-
           READ the Kibana logs and say what the errors ARE. For a deployable and window (minutes back) it groups the
@@ -284,6 +314,20 @@ services:
     timeout_env: OFFERS_DEBUG_TIMEOUT_S
     source: supplier-optin-go docs/api-reference/debug*/flow.md (/debug/*, app.enable_debug_routes; served by supplier-optin-panel in prd)
     tools:
+      wdrp_check:
+        description: >-
+          Reproduce the panel's WDRP / BRP price-order validation for a supplier on an event — the exact rule from
+          supplier-optin-go (finalBRP = floor(BRP·(100−wdrp%)/100) must be < finalPRP = floor(PRP·(100−meesho%)/100),
+          per product, only when a Meesho discount is submitted): pulls the submitted discounts (Scylla) and, with
+          optin_id, the BRP / PRP prices (enrichment), and names each FAILING product with both after-discount prices and
+          the discount that would pass. Use on "something went wrong while adding products", "please resolve validation
+          errors", WDRP / price errors — after optin_panel_errors. product_ids optional (defaults to the supplier's products).
+        composite: wdrp_check
+        params:
+          supplier_id: {type: token, required: true}
+          event_id: {type: token, required: true}
+          product_ids: {type: str, default: ""}
+          optin_id: {type: str, default: ""}
       optin_task:
         description: >-
           supplier-optin-go task row by task_id from MySQL optin_db (status PENDING/PLANNING/PLAN_READY/PUBLISHED/

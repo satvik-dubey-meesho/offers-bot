@@ -1,0 +1,122 @@
+{
+ "c399": {
+  "asked_ist": "2026-08-14 13:29",
+  "first_oncall_reply_min": 119,
+  "ttr_min": 119,
+  "resolver": "Gaurav .",
+  "human_answer": "By design: the panel enforces PRP price-after-discount > BRP (WDRP) price-after-discount; in this error both come out equal, so the opt-in is rejected. Open question raised: how will the seller understand it; an experiment is removing BRP from the panel.",
+  "asked_text": "SID : 4211430 / Issue type: supplier opt-in issue / Issue: Supplier unable to optin. Error shown in image attached (panel shows a price error)."
+ },
+ "c474": {
+  "asked_ist": "2026-09-22 12:55",
+  "first_oncall_reply_min": 34,
+  "ttr_min": 57,
+  "resolver": "Satvik Dubey (Sandesh: 400 from /discount-submission/batch)",
+  "human_answer": "400 from /discount-submission/batch (WDRP check). Kibana prd-supplier-optin-panel for supplier 1669847: 'ProcessSync: final price order invalid error=\"price validation failed: WDRP price after discount (74.00) must be less than Meesho price after discount (69.00) for product 1026626477\"'. Ask the supplier to correct the WDRP price for its products and retry.",
+  "asked_text": "SID: 1669847 — ERROR IN SALE PARTICIPATION. When the seller tries to add an additional discount, an error message is displayed. The seller has also tried increasing the WDRP price, but the participation is still not getting completed. Supplier issue type - supplier opt in issue."
+ },
+ "c243": {
+  "asked_ist": "2026-07-04 00:10",
+  "first_oncall_reply_min": 12,
+  "ttr_min": 29,
+  "resolver": "Sai Prajesh / Dileep Kumar Nagudasari",
+  "human_answer": "Offer is live and returned by the serving curl for the MISS event. The product price is Rs 16; 5% = 0.80, below Re 1, so discountAmount = floor(min(pct*price, max)) = 0 and no sale discount/tag shows. By design (code: discountAmount = int32(math.Floor(math.Min(...)))). The 'sale ends' timer is a widget, independent of offers.",
+  "asked_text": "@offers-oncall The supplier provided a 5% discount, but it is not reflecting in the user app. Please check for PID 495288648 (sid : 1226671). This is a rank 1 product; sale tag is also not visible, only the UPI discount shows."
+ },
+ "c403": {
+  "asked_ist": "2026-08-16 10:34",
+  "first_oncall_reply_min": 4,
+  "ttr_min": 31,
+  "resolver": "Atul Parthasarathy",
+  "human_answer": "Two offers on the PID: the Meesho-funded 30% you uploaded and a supplier-funded Regional Sale offer of 24%; both apply (best Meesho-funded + best supplier-funded). With user id 495072252 there is additionally a Meesho-funded offer named MALL_VRS at 69% that is NOT served from the offers side — ask who owns it. By design.",
+  "asked_text": "@offers-oncall I uploaded an offer with 30% discount but product price is showing 3 RS can someone please check?? PID - 869906515 (my user id 495072252)"
+ },
+ "c444": {
+  "asked_ist": "2026-09-01 15:59",
+  "first_oncall_reply_min": 20,
+  "ttr_min": 21,
+  "resolver": "Om Maind",
+  "human_answer": "No offers are coming from the offers side; all offers on these PIDs are validated disabled. The 'discount' seen on the app is the product's own price (Rs 210), not an offer. By design / not an offers issue.",
+  "asked_text": "@offers-oncall We have uploaded and processed disable scraps for some mall PIDs, but few of them are still live on the app, and not disabled. Could you please help here? Sample PIDs: 465173553, 503692210"
+ },
+ "c376": {
+  "asked_ist": "2026-07-31 20:24",
+  "first_oncall_reply_min": 4,
+  "ttr_min": 38,
+  "resolver": "Om Maind",
+  "asked_text": "@offers-oncall Sale locked deals is coming instead of NDP on clicking catnav tile. Please check this on an urgent basis.",
+  "human_answer": "Root cause: the offer table was uploaded against event 497, which had already expired. Offers are only created for an active event, so nothing was created for this flow and there were no NDP offers to show. The new flow was unaffected because STCG offers for the active event 507 were created on 15 Jul. The panel cannot create offers on an expired event; the job status should have been ERROR, not COMPLETED."
+ },
+ "c201": {
+  "asked_ist": "2026-06-25 18:07",
+  "first_oncall_reply_min": 34,
+  "ttr_min": 1152,
+  "resolver": "Priyanshu Gupta",
+  "asked_text": "@offers-oncall Table: scrap.sample_scrap_with_some_discounts / Offer Name - Exclusive Offers / Event ID: 505. Parkavi has created this offer (uploaded as a scrap table, not an Excel file). The offer is not visible to us. Please look into this and resolve.",
+  "human_answer": "On-call could not see any offers created for event 505 by that uploader on the panel; asked to re-upload the table and trigger the offer creation flow (next day), and to create the new table with offer start time 3 PM. Root cause not stated (unresolved)."
+ },
+ "c241": {
+  "asked_ist": "2026-07-03 12:24",
+  "first_oncall_reply_min": 17,
+  "ttr_min": 141,
+  "resolver": "Padam Mantry (mitigation); Rohit Ranjan (RCA 7 Jul)",
+  "asked_text": "@offers-oncall I'm trying to disable some FOD offers from the admin panel but they are still showing active. Tried it thrice. e.g. d30d3c4a-2db8-4684-a107-7c017a14264c, f5dd0c69-91d1-4255-b122-6c569a9ea30c, d1ee7ca7-7113-4301-98bf-62b26d1bc3b8 and more (event 319). Please take a look urgently, these are causing spend leakage.",
+  "human_answer": "On-call disabled the offers in the DB (13:23) but they kept redeeming because they were cached; cache was manually flushed (14:45) and redemptions stopped (15:31). RCA (7 Jul): event 319 had been extended past its original end date (June → Dec), which makes admin-panel disables fail silently for that event; further disables for 319 must go through on-call, and a new event id should be used instead of extending."
+ },
+ "c454": {
+  "asked_ist": "2026-09-06 12:53",
+  "first_oncall_reply_min": 1,
+  "ttr_min": 434,
+  "resolver": "Padam Mantry (diagnosis); AB team (fix)",
+  "asked_text": "@offers-oncall Any issue or change going on?? seeing multiple offer related failures in fetch and redemption (OfferApplyFailedUserNotPartOfAudienceException spikes).",
+  "human_answer": "Cause: the AB (experimentation) service's latency baseline shifted from ~18.5 ms to 50 ms+ with spikes; the redemption flow fetches the user's audiences from AB to validate FOD/other constructs, so when AB fails redemption fails (OfferApplyFailedUserNotPartOfAudienceException) and fetch sees timeouts/forced success. Not related to the WaaS offers toggle. Raised with the AB team (#tech-incident-management thread), war room; settled ~20:07 IST with further small spikes at 22:06 and 22:40."
+ },
+ "c467": {
+  "asked_ist": "2026-09-15 12:29",
+  "first_oncall_reply_min": 31,
+  "ttr_min": 81,
+  "resolver": "Hiran S V",
+  "asked_text": "@offers-oncall We saw FOD offer redemption drop suddenly between 6:45AM to 8:15AM today. Did anything break on your end?",
+  "human_answer": "Not an offers bug: an MLP (platform) incident impacted the pricing and offers flow in that window, so a bulk of the traffic could not be served; evidence = Envoy gRPC RPS dip and client-abort panels for prd-offer-platform-primary (00:15–03:20 UTC); offers is a P1 service and does not block orders. Reference threads in #tech-incident-management."
+ },
+ "c033": {
+  "asked_ist": "2026-06-11 18:28",
+  "first_oncall_reply_min": 25,
+  "ttr_min": 1354,
+  "resolver": "Om Maind",
+  "asked_text": "@offers-oncall we were facing errors while creating FOD offers on mall products, can someone please help here. Offer: Meesho Funded Offer of 10% up to 30 on a cart level, Audience ID: 162567, Event ID: 501.",
+  "human_answer": "Event 501 has expired; offers cannot be created for an expired event. Test with an active/live event id. (Took a day: on-call first asked for the offer details.)"
+ },
+ "c460": {
+  "asked_ist": "2026-09-10 15:46",
+  "first_oncall_reply_min": 47,
+  "ttr_min": 47,
+  "resolver": "Saket Sarraf",
+  "asked_text": "@offers-oncall SID-156152 Issue - ERROR IN SALE PARTICIPATION. Supplier: Nandana Collections, issue type: supplier opt-in issue.",
+  "human_answer": "This supplier has all products valid: false (supplier-product documents for the opt-in are invalid), hence the participation error."
+ },
+ "c397": {
+  "asked_ist": "2026-08-13 11:46",
+  "first_oncall_reply_min": 293,
+  "ttr_min": 1521,
+  "resolver": "Gaurav . (Sandesh: FE/Kibana)",
+  "asked_text": "@offers-oncall SID: 225629, Issue Type: supplier opt-in issue. Issue in participating in the MBS sale event. 'Something went wrong while adding products please try again' shows up (new panel).",
+  "human_answer": "v2/discount-submission/batch was failing. Pre-prod repro with the same request body: the request failed because one product was submitted without a BRP discount even though a BRP price exists; the FE builds the request from the product-enrichment response, whose price data comes from product-amplifyr (raised with p-amp). Told the reporter it is a transient downstream error and to have the supplier retry."
+ },
+ "c344": {
+  "asked_ist": "2026-07-28 11:49",
+  "first_oncall_reply_min": 140,
+  "ttr_min": 5654,
+  "resolver": "Aniket Maitra",
+  "asked_text": "@offers-oncall TID 785128126705 SID 4469018 — The supplier wants to participate in the sale, but the price shown for the flash sale is very low: the price is 437 in the Base Sale and 360 in the flash sale. Supplier issue type: supplier opt-in issue.",
+  "human_answer": "Base and flash are different sale events with separate prices. On-call fixed the price (1 Aug) and the supplier has to add the products to the flash sale again. (First reply after 2.3 h; resolved after 4 days of follow-ups.)"
+ },
+ "c345": {
+  "asked_ist": "2026-07-28 11:52",
+  "first_oncall_reply_min": 14717,
+  "ttr_min": 14786,
+  "resolver": "Satvik Dubey (diagnosis) → pricing team (Mayank Badgotya, Yukta Rajapur)",
+  "asked_text": "@offers-oncall Ticket ID 784972706929 SID 3733228 — WDRP price is ₹58, but under the promotion it shows as ₹2 for the Catalog ID 399438680. Please check. Supplier issue type: supplier opt-in issue.",
+  "human_answer": "Not an offers bug: the panel shows pricing data from product-amplifyr (POST /api/1.0/product-aggregation, supplierPricing) and the pricing service returns basicReturnPrice.inputPrice = 2 for product 828432556 (premiumReturnPrice 59) — i.e. the supplier's own BRP input price is ₹2 (pricing team confirmed via price-agg-go-widget FetchProductPriceDetails). Routed to the pricing team; if the opt-in window has passed, offers cannot help. (Ten days to answer.)"
+ }
+}
