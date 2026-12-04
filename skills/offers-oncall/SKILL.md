@@ -324,6 +324,15 @@ A "transient downstream" rejection (p-amp / enrichment) → say so and ask for a
 - **Answer for the date in the question.** "asked on <date>" / an old ticket: the first bullet says `checked <today>;
   incident window <date> <time> IST`, every log / metric / remap / panel tool gets from_ist/to_ist around that time, and
   current POM state is labelled as current ("offers from Jul have ended"). Never conclude "nothing fired" from today's window.
+- **An old ticket is answered for its date, never from today's state.** When the incident window is past ES retention
+  (~2 days) or the sale has ended, today's "supplier healthy / no errors / offers ended" proves NOTHING about the ticket:
+  say `logs for <date> have aged out`, give the verdict from the known case + the checks that WOULD have settled it on the
+  day (`optin_panel_errors(sid, from_ist=<ticket time>)`, Kibana query), and label current state as current. Never say
+  "resolved" or "no action" because the supplier looks fine now.
+- **Platform-wide dips are not offers bugs — check the platform first.** A sudden RPS / redemption drop across the read
+  path with no offers deploy or config change → read `#tech-incident-management` (UCL channel history) and
+  `#offers-infra-alerts` for the window before blaming an event or a remap; name the platform incident (MLP, GCP, Kafka)
+  with its thread, say offers was a victim, and that offers (P1) does not block orders.
 - **A known case is prior art only when its date is before the question's.** Never cite the thread you are answering as a
   "known case"; cite the earlier case with the same shape.
 - **Order leakage / "offers still applying after the sunset" → step 0 is serving-side proof.** `event_serving(event_id,

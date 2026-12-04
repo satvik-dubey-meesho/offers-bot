@@ -231,6 +231,7 @@ slack:
     platform-mq:          {id: C05786NBUJW, read: ucl, use: Kafka / MQ platform incidents and broker-side announcements}
     offers-product-tech:  {id: C032Q9TMH2A, read: bot, use: product + tech questions and on-call escalations (444 members)}
     offers-info-alerts:   {id: C04NKTF1HCK, read: bot, use: info-level offers alerts (webhook)}
-    offers-tech-only:     {id: C04SL982YVA, read: bot, use: offers engineers' channel}
     offers-test:          {id: C0CCLR5DE5A, read: bot, use: bot test channel}
+    offers-tech-only:     {id: C092556N1MF, read: bot, use: offers engineers' private channel (invite the bot to read it)}
+    tech-incident-management: {id: C04SL982YVA, read: ucl, use: platform-wide incidents (MLP, GCP nodes, Kafka, AB) — the first place to look when a dip spans services; war-room threads live here}
     event-update-channel: {id: C03TM2RD6JC, read: bot, use: admin-panel audit trail — every event / program create, edit, disable with who and when; the first place to look when an event or its offers misbehave (event_audit reads it)}
