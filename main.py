@@ -887,8 +887,17 @@ async def _shadow_reply(event, client) -> None:
         log.warning("shadow reply post failed", exc_info=True)
 
 
+def _read_only_channel(channel: str) -> bool:
+    """The shadow source channel is read-only for the bot: it never posts there, not even when @mentioned."""
+    return SHADOW_ENABLED and channel == SHADOW_FROM
+
+
 @app.event("app_mention")                       # "@Offers Bot …" in a channel
 async def on_mention(event, say, client):
+    if _read_only_channel(event.get("channel", "")):
+        if _shadow_kind(event) == "question":   # a mention on a new post still gets mirrored + answered in #offers-test
+            await _shadow_question(event, client)
+        return
     await _handle(event, say, client)
 
 
@@ -902,15 +911,12 @@ async def on_message(event, say, client):
         return
     kind = _shadow_kind(event)
     if kind == "question":
-        # in the source channel the bot never answers in place (444 people read it) unless it is @mentioned explicitly;
-        # the @offers-oncall tag only triggers the shadow copy in #offers-test
-        await _shadow_question(event, client)
-        if not (BOT_USER_ID and f"<@{BOT_USER_ID}>" in text):
-            return
+        await _shadow_question(event, client)   # the bot never answers in the source channel — only in #offers-test
+        return
     elif kind == "reply":
         await _shadow_reply(event, client)
         return
-    elif event.get("channel") == SHADOW_FROM and ONCALL_TAG in text and not (BOT_USER_ID and f"<@{BOT_USER_ID}>" in text):
+    elif _read_only_channel(event.get("channel", "")):
         return
     # Triggers: the @offers-oncall user-group tag (Cails pattern), an @mention of the bot
     # (also arrives as app_mention when that scope is installed — the dedup on event ts

@@ -437,6 +437,10 @@ def test_shadow_kind_routing():
     assert main._quote("a\nb") == "> a\n> b" and main._quote("") == "> (no text)"
 
 
+def test_source_channel_is_read_only():
+    assert main._read_only_channel(main.SHADOW_FROM) and not main._read_only_channel(main.SHADOW_TO) and not main._read_only_channel("D123")
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
