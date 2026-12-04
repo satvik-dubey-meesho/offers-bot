@@ -797,6 +797,96 @@ async def _handle(event, say, client):
             log.debug("final ack edit failed", exc_info=True)
 
 
+# ---- shadow mode: mirror every new #offers-product-tech post into #offers-test, answer there, copy the on-call's replies ----
+SHADOW_FROM = os.environ.get("OFFERS_BOT_SHADOW_FROM", "C032Q9TMH2A")      # #offers-product-tech (the bot must be a member)
+SHADOW_TO = os.environ.get("OFFERS_BOT_SHADOW_TO", "C0CCLR5DE5A")          # #offers-test
+SHADOW_ENABLED = os.environ.get("OFFERS_BOT_SHADOW", "1").lower() not in ("0", "false", "no", "")
+SHADOW_MIN_CHARS = int(os.environ.get("OFFERS_BOT_SHADOW_MIN_CHARS", "12"))
+SHADOW_STATE = os.path.join(WORK_DIR, "shadow.json")
+_shadow: dict[str, dict] = {}                                               # original ts → {"shadow_ts", "to"}
+
+
+def _shadow_load() -> None:
+    try:
+        _shadow.update(json.load(open(SHADOW_STATE)))
+    except Exception:
+        pass
+
+
+def _shadow_save() -> None:
+    try:
+        keep = dict(sorted(_shadow.items(), key=lambda kv: float(kv[0]))[-500:])
+        json.dump(keep, open(SHADOW_STATE, "w"))
+    except Exception:
+        log.debug("shadow state save failed", exc_info=True)
+
+
+def _shadow_kind(event: dict) -> str:
+    """'question' for a new top-level human post in the source channel, 'reply' for a human reply in a thread we mirror,
+    '' otherwise. Pure, so it is unit-tested."""
+    if not SHADOW_ENABLED or event.get("channel") != SHADOW_FROM or event.get("bot_id"):
+        return ""
+    if event.get("subtype") not in (None, "file_share", "thread_broadcast"):
+        return ""
+    if event.get("user") and event.get("user") == BOT_USER_ID:
+        return ""
+    ts, thread_ts = event.get("ts", ""), event.get("thread_ts")
+    text = _strip_mentions(event.get("text", "")).strip()
+    if not thread_ts or thread_ts == ts:
+        return "question" if (len(text) >= SHADOW_MIN_CHARS or event.get("files")) else ""
+    return "reply" if thread_ts in _shadow else ""
+
+
+def _quote(text: str, limit: int = 1500) -> str:
+    text = (text or "").strip()[:limit]
+    return "\n".join("> " + l for l in text.splitlines()) if text else "> (no text)"
+
+
+async def _shadow_question(event, client) -> None:
+    """Mirror a #offers-product-tech post into #offers-test and answer it there; remember the pair."""
+    ts = event["ts"]
+    if ts in _shadow:
+        return
+    try:
+        pl = (await client.chat_getPermalink(channel=SHADOW_FROM, message_ts=ts)).get("permalink", "")
+    except Exception:
+        pl = ""
+    who = f"<@{event['user']}>" if event.get("user") else "someone"
+    when = datetime.fromtimestamp(float(ts), IST).strftime("%H:%M IST")
+    head = f":mirror: *Shadow* of a <{pl}|#offers-product-tech post> by {who} at {when} — the bot answers below; the on-call's real replies are copied here as they come.\n{_quote(event.get('text', ''))}"
+    posted = await client.chat_postMessage(channel=SHADOW_TO, text=head)
+    shadow_ts = (posted.data if hasattr(posted, "data") else posted).get("ts")
+    if not shadow_ts:
+        return
+    _shadow[ts] = {"shadow_ts": shadow_ts, "to": SHADOW_TO}
+    _shadow_save()
+    log.info("shadow: mirrored %s → %s", ts, shadow_ts)
+
+    async def say_to(text: str, thread_ts: str | None = None):
+        r = await client.chat_postMessage(channel=SHADOW_TO, text=text, thread_ts=thread_ts)
+        return r.data if hasattr(r, "data") else r
+
+    mirrored = {"channel": SHADOW_TO, "ts": shadow_ts, "thread_ts": shadow_ts, "text": event.get("text", ""),
+                "user": event.get("user", ""), "files": event.get("files") or [], "channel_type": "channel"}
+    await _handle(mirrored, say_to, client)
+
+
+async def _shadow_reply(event, client) -> None:
+    """Copy a human reply from the original thread into its shadow thread, so bot and on-call sit side by side."""
+    m = _shadow.get(event.get("thread_ts", ""))
+    if not m:
+        return
+    who = f"<@{event['user']}>" if event.get("user") else "someone"
+    when = datetime.fromtimestamp(float(event["ts"]), IST).strftime("%H:%M IST")
+    files = [f.get("name") or f.get("id") for f in (event.get("files") or [])]
+    extra = f"\n_(attachments: {', '.join(map(str, files))})_" if files else ""
+    try:
+        await client.chat_postMessage(channel=m["to"], thread_ts=m["shadow_ts"],
+                                      text=f":bust_in_silhouette: *On-call reply* — {who} at {when}:\n{_quote(event.get('text', ''))}{extra}")
+    except Exception:
+        log.warning("shadow reply post failed", exc_info=True)
+
+
 @app.event("app_mention")                       # "@Offers Bot …" in a channel
 async def on_mention(event, say, client):
     await _handle(event, say, client)
@@ -804,11 +894,23 @@ async def on_mention(event, say, client):
 
 @app.event("message")                           # DMs + @offers-oncall tags in channels
 async def on_message(event, say, client):
-    if event.get("bot_id") or event.get("subtype"):
+    if event.get("bot_id") or event.get("subtype") not in (None, "file_share", "thread_broadcast"):
         return
     text = event.get("text", "")
     if event.get("channel_type") == "im":
         await _handle(event, say, client)
+        return
+    kind = _shadow_kind(event)
+    if kind == "question":
+        # in the source channel the bot never answers in place (444 people read it) unless it is @mentioned explicitly;
+        # the @offers-oncall tag only triggers the shadow copy in #offers-test
+        await _shadow_question(event, client)
+        if not (BOT_USER_ID and f"<@{BOT_USER_ID}>" in text):
+            return
+    elif kind == "reply":
+        await _shadow_reply(event, client)
+        return
+    elif event.get("channel") == SHADOW_FROM and ONCALL_TAG in text and not (BOT_USER_ID and f"<@{BOT_USER_ID}>" in text):
         return
     # Triggers: the @offers-oncall user-group tag (Cails pattern), an @mention of the bot
     # (also arrives as app_mention when that scope is installed — the dedup on event ts
@@ -840,6 +942,9 @@ async def main():
     os.makedirs(WORK_DIR, exist_ok=True)
     await _start_health_server()
     BOT_USER_ID = (await app.client.auth_test())["user_id"]
+    _shadow_load()
+    if SHADOW_ENABLED:
+        log.info("shadow mode: %s → %s (%d mirrored threads remembered)", SHADOW_FROM, SHADOW_TO, len(_shadow))
     handler = AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
     log.info("offers-bot starting (Socket Mode); model=%s mcps=%s group=%s", MODEL, list(mcp_servers()), ONCALL_GROUP_ID)
     await handler.start_async()

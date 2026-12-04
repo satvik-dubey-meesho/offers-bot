@@ -422,6 +422,21 @@ def test_checks_footer_goes_to_details():
     assert "*Checks:*" not in card and details.strip().startswith("*Checks:*") and card.splitlines()[-1].startswith("*Evidence:*"), (card, details)
 
 
+def test_shadow_kind_routing():
+    main.BOT_USER_ID = "UBOT"
+    q = {"channel": main.SHADOW_FROM, "ts": "1796300000.000100", "user": "U1", "text": "SID 123 supplier cannot opt in, error on panel"}
+    assert main._shadow_kind(q) == "question"
+    assert main._shadow_kind({**q, "text": "ok"}) == ""                                   # too short, no files
+    assert main._shadow_kind({**q, "text": "", "files": [{"id": "F1", "mimetype": "image/png"}], "subtype": "file_share"}) == "question"
+    assert main._shadow_kind({**q, "bot_id": "B1"}) == "" and main._shadow_kind({**q, "user": "UBOT"}) == ""
+    assert main._shadow_kind({**q, "subtype": "channel_join"}) == "" and main._shadow_kind({**q, "channel": "C_OTHER"}) == ""
+    main._shadow["1796300000.000100"] = {"shadow_ts": "1796300050.000000", "to": main.SHADOW_TO}
+    r = {"channel": main.SHADOW_FROM, "ts": "1796300300.000000", "thread_ts": "1796300000.000100", "user": "U2", "text": "checked, this is by design"}
+    assert main._shadow_kind(r) == "reply"
+    assert main._shadow_kind({**r, "thread_ts": "1796299999.000000"}) == ""              # thread we never mirrored
+    assert main._quote("a\nb") == "> a\n> b" and main._quote("") == "> (no text)"
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
