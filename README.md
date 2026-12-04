@@ -21,6 +21,7 @@ through the **Bifrost** LLM gateway and grounding from read-only MCPs (UCL, Khoj
 | `eval/rate.py` | the independent rater: scores each answer 1–10 against the human resolution (correctness · proof · actionability · clarity · speed), writes `ratings.md` + `improve.md` (backlog ranked by frequency); exit 3 when the average is below 8 |
 | `eval/export_sheet.py` | rated runs → `rating-sheet.csv` with columns for a human's own 1–10 rating (the Google Sheet) |
 | `eval/collect_feedback.py` | reads the 👍 / 👎 the bot puts on every card (and human replies in the thread) back into `feedback.jsonl` |
+| `EVENT_SERVICE_HEADERS` | optional: `{"Authentication": "<event-service client key>"}` in `/etc/offers-bot/env` enables the `mcp__events__*` tools (event-service's own event / program records, disabled ones included); `EVENT_SERVICE_BASE_URL` overrides the prd host |
 | Slack scopes | `channels:history`, `chat:write`, `reactions:read`, `reactions:write`, `incoming-webhook` today; **`files:read` is needed for the bot to read screenshots** attached to questions (without it Slack returns a login page and the card says the screenshot could not be read) |
 | `eval/test_shaper.py` | offline card-shaper checks (verdict line, bullet cap, Do routing, no stub fragments); no model calls — run after any change to `_clip` / `_shape_card` |
 | `slack-app-manifest.yaml` | scopes + events for app `A09L32JR7J5` (paste before IT installs) |

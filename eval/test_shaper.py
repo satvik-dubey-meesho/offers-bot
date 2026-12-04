@@ -417,6 +417,11 @@ def test_slack_images_download_and_notes():
     assert blocks[0] == {"type": "text", "text": "q"} and blocks[1]["type"] == "image" and blocks[1]["source"]["media_type"] == "image/png"
 
 
+def test_checks_footer_goes_to_details():
+    card, details = main._split_details("*pid 1 — LIVE* — slot now\n• fact [observed]\n*Why:* x [inferred, High]\n*Do:* nothing\n*Checks:* pom_snapshot(1,1) → 1 offer · kibana_errors → 0 fatal\n*Evidence:* <http://x|POM>")
+    assert "*Checks:*" not in card and details.strip().startswith("*Checks:*") and card.splitlines()[-1].startswith("*Evidence:*"), (card, details)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

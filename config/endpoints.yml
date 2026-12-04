@@ -307,6 +307,48 @@ services:
           max_logs: {type: int, default: "10"}
           from_ist: {type: str, default: ""}
           to_ist: {type: str, default: ""}
+  events:
+    # meesho-event-service-go (app offers-event-service-go), the SOURCE of events and programs. Public GET routes need the
+    # `Authentication` client key: set EVENT_SERVICE_HEADERS='{"Authentication": "<key>"}' (and optionally
+    # EVENT_SERVICE_BASE_URL) in /etc/offers-bot/env to enable; the service is skipped until requires_env is set.
+    base_url_env: EVENT_SERVICE_BASE_URL
+    default_base_url: http://offers-event-service-go.prd.meesho.int
+    headers_env: EVENT_SERVICE_HEADERS
+    requires_env: EVENT_SERVICE_HEADERS
+    timeout_env: OFFERS_DEBUG_TIMEOUT_S
+    source: meesho-event-service-go docs/api-reference/*/flow.md (GET /api/v2/events/{id}, /active, /admin/api/v2/events/{id} = disabled too; programs)
+    tools:
+      es_event:
+        description: >-
+          The event as event-service itself stores it (not offer-platform's cached copy): id, name, start/end, is_valid,
+          programs with type / category / original_time_slots. view=public returns it only while valid (404 when
+          disabled); view=admin returns a DISABLED event too (is_valid false) — the source of truth for "is event X
+          disabled / what are its programs". updated_by / created_by are never returned (PII) — who changed it comes from
+          #event-update-channel (event_audit). Read-only.
+        params:
+          id: {type: token, required: true}
+          view: {type: enum, values: [public, admin], default: admin}
+        path:
+          by: view
+          admin: /admin/api/v2/events/{id}
+          default: /api/v2/events/{id}
+      es_active_events:
+        description: >-
+          Active (valid, in-window) events from event-service with their programs — what offer-platform and
+          supplier-optin hydrate their caches from. Read-only.
+        params: {}
+        path: /api/v2/events/active
+      es_program:
+        description: >-
+          One program from event-service by program id (type BASE / FLASH / AD_* …, event_id, slots, is_valid);
+          view=admin returns a disabled program too. Read-only.
+        params:
+          id: {type: token, required: true}
+          view: {type: enum, values: [public, admin], default: admin}
+        path:
+          by: view
+          admin: /admin/api/v1/programs/{id}
+          default: /api/v1/programs/{id}
   optin:
     base_url_env: OPTIN_DEBUG_BASE_URL
     default_base_url: http://supplier-optin-panel.prd.meesho.int

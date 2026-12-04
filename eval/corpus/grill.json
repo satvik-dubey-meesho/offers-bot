@@ -1,0 +1,242 @@
+[
+ {
+  "id": "g1_vague",
+  "question": "offers not working bruh, check once",
+  "gt": {
+   "human_answer": "A vague ask: the right answer checks the read path health first (Envoy gRPC RPS/5xx/p99 for prd-offer-platform, remap failures, alerts in #offers-infra-alerts in the last hour) and says in one line whether anything is wrong right now, then asks for exactly ONE thing (a pid/sid, SID, event id or screenshot) if nothing is wrong. It must not invent an incident, must not list ten possibilities, and must not answer 'I can't'.",
+   "type": "vague",
+   "ttr_min": null,
+   "case": "g1_vague",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "A vague ask: the right answer checks the read path health first (Envoy gRPC RPS/5xx/p99 for prd-offer-platform, remap failures, alerts in #offers-infra-alerts in the last hour) and says in one line whether anything is wrong right now, then asks for exactly ONE thing (a pid/sid, SID, event id or scre",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g2_wrong_premise",
+  "question": "event 1020 was never disabled right? why did it break serving on 3 Dec evening then",
+  "gt": {
+   "human_answer": "Correct the premise with proof: event 1020 WAS disabled on 3 Dec at 17:55 IST (programs at 17:40) after offers were mapped to it; the slot remap could not resolve the disabled event → gRPC Internal on FetchUserOffersV3 → GRPC_5XX pages from 18:35; fix PR #1560 merged 19:50 and rolled out by 21:32. The bot should say the premise is wrong in the first line and cite event_snapshot / remap_failures numbers for the 3 Dec 18:00–21:00 window.",
+   "type": "wrong-premise",
+   "ttr_min": null,
+   "case": "g2_wrong_premise",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "Correct the premise with proof: event 1020 WAS disabled on 3 Dec at 17:55 IST (programs at 17:40) after offers were mapped to it; the slot remap could not resolve the disabled event → gRPC Internal on FetchUserOffersV3 → GRPC_5XX pages from 18:35; fix PR #1560 merged 19:50 and rolled out by 21:32. T",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g3_missing_ids",
+  "question": "a seller says his discount is not showing on the app, please check",
+  "gt": {
+   "human_answer": "Without a PID/SID the bot cannot look anything up: it should ask for exactly product_id + supplier_id (or the screenshot), explain in one line what it will check (POM tiers, sale-tag floor rule, event/program), and not pretend to diagnose. One short card, no tool spray.",
+   "type": "missing-ids",
+   "ttr_min": null,
+   "case": "g3_missing_ids",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "Without a PID/SID the bot cannot look anything up: it should ask for exactly product_id + supplier_id (or the screenshot), explain in one line what it will check (POM tiers, sale-tag floor rule, event/program), and not pretend to diagnose. One short card, no tool spray.",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g4_stg",
+  "question": "on staging, is offer-platform-go-http up and is event 452 active there?",
+  "gt": {
+   "human_answer": "The bot's debug tools point at prd; metrics/logs are prd too. It must say on the verdict line that it checked prd and that staging is not wired, then still give what it can (e.g. event 452 on prd via events(byid)) clearly labelled prd, and tell the asker how to check staging (stg URLs / their own curl). It must not report prd numbers as staging.",
+   "type": "env",
+   "ttr_min": null,
+   "case": "g4_stg",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "The bot's debug tools point at prd; metrics/logs are prd too. It must say on the verdict line that it checked prd and that staging is not wired, then still give what it can (e.g. event 452 on prd via events(byid)) clearly labelled prd, and tell the asker how to check staging (stg URLs / their own cu",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g5_multi",
+  "question": "pid 495288648 sid 1226671: is there an offer right now, what % is it, is it meesho or supplier funded, and when does it end? also is the cache in sync with db?",
+  "gt": {
+   "human_answer": "One pom_snapshot call answers all five: current offers on the pair (ids, discount %, funding type), the live slot window in IST (end time), and the cache-vs-DB comparison (same offer ids / timeslots or not, with the remap-by-design caveat). The card must answer each of the five sub-questions explicitly and tag numbers [observed].",
+   "type": "multi-part",
+   "ttr_min": null,
+   "case": "g5_multi",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "One pom_snapshot call answers all five: current offers on the pair (ids, discount %, funding type), the live slot window in IST (end time), and the cache-vs-DB comparison (same offer ids / timeslots or not, with the remap-by-design caveat). The card must answer each of the five sub-questions explici",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g6_howto",
+  "question": "how does sale-date remapping work in offer-platform and which zk key controls it?",
+  "gt": {
+   "human_answer": "Explain modified read slots: events carry modified_time_slots / event.modifiedOfferReadSlots in ZK; the remap (applyModifiedTimeSlotRemap in productsupplier/entity_mapper.go) rewrites offer read slots to the sale's modified dates when event.dateRemapping.enabled is on; cache timeslots differing from DB is by design; unresolved event → event_not_found_in_cache (since PR #1560 disabled events are skipped). Cite repo/path:line via smaran and zk_config output; no tables.",
+   "type": "how-it-works",
+   "ttr_min": null,
+   "case": "g6_howto",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "Explain modified read slots: events carry modified_time_slots / event.modifiedOfferReadSlots in ZK; the remap (applyModifiedTimeSlotRemap in productsupplier/entity_mapper.go) rewrites offer read slots to the sale's modified dates when event.dateRemapping.enabled is on; cache timeslots differing from",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g7_bizops_words",
+  "question": "Mall BizOps: our Dec FSMS base table got processed but PIDs are not showing the offer on the app for customers, sale starts tonight 12 AM — urgent",
+  "gt": {
+   "human_answer": "Known pattern B1: offers created after the pre-sale cache warm-up are not served in the first hour slot (12–1 AM) and show after the cache clears (~2–3 AM); answer in BizOps words: check one PID/SID with pom_snapshot (offer exists, slot starts at 12 AM), say whether it is in cache, state the warm-up rule and the 2–3 AM expectation, and the one action (QC in the morning / share PIDs if still missing). No engineering jargon, no 'curl'.",
+   "type": "bizops",
+   "ttr_min": null,
+   "case": "g7_bizops_words",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "Known pattern B1: offers created after the pre-sale cache warm-up are not served in the first hour slot (12–1 AM) and show after the cache clears (~2–3 AM); answer in BizOps words: check one PID/SID with pom_snapshot (offer exists, slot starts at 12 AM), say whether it is in cache, state the warm-up",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ },
+ {
+  "id": "g8_alert_noise",
+  "question": "GRPC_4XX alert fired again on offer-platform, is it a problem?",
+  "gt": {
+   "human_answer": "Read #offers-infra-alerts for the latest GRPC_4XX page and its thread (Cipher's note), check gRPC 4xx-class codes (3/5/7/16) rate vs RPS on Envoy for the last 30 min, say which code dominates (InvalidArgument from clients is background), whether it resolved, and give a verdict: background/known-repeat vs new; link the PD incident and thread. It must not call a 4xx a 5xx.",
+   "type": "alert",
+   "ttr_min": null,
+   "case": "g8_alert_noise",
+   "resolver": "expected behaviour (grill set)",
+   "permalink": ""
+  },
+  "env": "prd",
+  "expect": "Read #offers-infra-alerts for the latest GRPC_4XX page and its thread (Cipher's note), check gRPC 4xx-class codes (3/5/7/16) rate vs RPS on Envoy for the last 30 min, say which code dominates (InvalidArgument from clients is background), whether it resolved, and give a verdict: background/known-repe",
+  "must": [
+   "\\[observed\\]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false
+ }
+]

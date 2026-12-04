@@ -678,6 +678,8 @@ def _env_line() -> str:
     bases = {}
     try:
         for name, cfg in (offers_tools.load_endpoints().get("services") or {}).items():
+            if cfg.get("requires_env") and not os.environ.get(cfg["requires_env"]):
+                continue                                     # declared but not enabled (e.g. event-service without its key)
             b = os.environ.get(cfg.get("base_url_env", ""), cfg.get("default_base_url", "")).rstrip("/")
             if b:
                 bases[name] = b

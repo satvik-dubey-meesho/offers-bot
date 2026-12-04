@@ -660,6 +660,8 @@ def offers_servers() -> dict:
     for name, cfg in doc["services"].items():
         if os.environ.get(cfg.get("base_url_env", ""), "x") == "":
             continue   # explicitly disabled with an empty URL
+        if cfg.get("requires_env") and not os.environ.get(cfg["requires_env"]):
+            print(f"{name} tools skipped: set {cfg['requires_env']} to enable", file=sys.stderr); continue
         try:
             out[name] = _sdk_server(name, DeclaredClient(name, doc))
         except Exception as e:
