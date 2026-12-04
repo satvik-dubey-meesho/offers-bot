@@ -7,6 +7,8 @@ question was answered for (audience).
 """
 import argparse, json, os, re
 
+RATER_FAILED_RX = re.compile(r"rater returned no JSON|spend limit|usage-credits", re.I)
+FAILED_RX = re.compile(r"spend limit|usage-credits|^:warning:|^:hourglass:|API Error", re.I | re.M)
 SET_LABEL = [("heldout", "held-out (Nov–Dec 2026)"), ("grill", "grill (adversarial)"), ("personas", "personas (KAM / PM / tech)"),
              ("corpus", "older case (Jun–Oct 2026)")]
 
@@ -29,8 +31,12 @@ def rows_for(run_dir: str):
     if os.path.exists(rp):
         ratings = {r["id"]: r for r in json.load(open(rp))}
     for i, a in answers.items():
+        if FAILED_RX.search(a.get("card") or ""):
+            continue                                                   # a spend-limit / stream-error line is not an answer
         gt = a.get("gt") or {}; r = ratings.get(i, {})
         summary = r.get("summary") or " · ".join((r.get("missing") or []) + (r.get("wrong") or []))
+        if RATER_FAILED_RX.search(summary or "") or RATER_FAILED_RX.search(str(r.get("error") or "")):
+            r = {}; summary = ""                                       # the rater itself failed (spend limit): unrated, not 0
         yield {"id": i, "set": set_label(run_dir, a), "audience": a.get("audience") or gt.get("audience") or "tech",
                "asked_on": gt.get("asked_ist") or gt.get("date") or "", "question": a["question"],
                "human": gt.get("human_answer") or gt.get("resolution") or "", "ttr_min": gt.get("ttr_min"),
