@@ -12,6 +12,7 @@ Socket Mode = outbound WebSocket to Slack: no public endpoint, no ingress, 1 rep
 """
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -274,7 +275,58 @@ def _audit(**fields) -> None:
         log.debug("audit write failed", exc_info=True)
 
 
-async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None, meta: dict | None = None) -> str:
+IMAGE_MAX_BYTES = int(os.environ.get("OFFERS_BOT_IMAGE_MAX_BYTES", str(int(4.5 * 1024 * 1024))))
+IMAGE_MAX_COUNT = int(os.environ.get("OFFERS_BOT_IMAGE_MAX_COUNT", "3"))
+_IMAGE_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"}
+
+
+async def _fetch_slack_file(url: str, token: str) -> tuple[int, str, bytes]:
+    """GET a Slack private file URL with the bot token → (status, content-type, bytes). Needs the files:read scope."""
+    import aiohttp
+    connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20), connector=connector) as s:
+        async with s.get(url, headers={"Authorization": f"Bearer {token}"}, allow_redirects=True) as r:
+            return r.status, (r.headers.get("content-type") or ""), await r.read()
+
+
+async def _slack_images(files: list, token: str, limit: int = IMAGE_MAX_COUNT) -> tuple[list[dict], str]:
+    """Download the image attachments of a Slack message (screenshots of panel errors, app prices, dashboards) as
+    base64 blocks for the model. Returns (images, note); the note explains anything skipped, e.g. the missing
+    files:read scope (Slack serves an HTML login page instead of the bytes) or an oversized file."""
+    images, notes, seen = [], [], set()
+    for f in files or []:
+        if len(images) >= limit:
+            notes.append(f"only the first {limit} images were read"); break
+        mt = str(f.get("mimetype") or "").lower()
+        if mt not in _IMAGE_TYPES or f.get("id") in seen:
+            continue
+        seen.add(f.get("id"))
+        url = f.get("url_private_download") or f.get("url_private")
+        if not url:
+            continue
+        if int(f.get("size") or 0) > IMAGE_MAX_BYTES:
+            notes.append(f"{f.get('name') or f.get('id')} skipped: {int(f.get('size') or 0) // 1024} KB is over the {IMAGE_MAX_BYTES // 1024} KB limit"); continue
+        try:
+            status, ctype, body = await _fetch_slack_file(url, token)
+        except Exception as e:
+            notes.append(f"{f.get('name') or f.get('id')}: download failed ({type(e).__name__})"); continue
+        if status != 200 or "text/html" in ctype.lower() or body[:6].lower().startswith(b"<!doct") or len(body) > IMAGE_MAX_BYTES:
+            notes.append(f"{f.get('name') or f.get('id')}: not downloadable (HTTP {status}, {ctype[:30]}) — the bot token needs the files:read scope")
+            continue
+        images.append({"media_type": "image/jpeg" if mt == "image/jpg" else mt, "data": base64.b64encode(body).decode(), "name": f.get("name") or f.get("id"), "bytes": len(body)})
+    return images, "; ".join(notes)
+
+
+def _prompt_blocks(text: str, images: list[dict]) -> list[dict]:
+    """Anthropic content blocks: the question text, then each screenshot as an image block."""
+    blocks: list[dict] = [{"type": "text", "text": text}]
+    for im in images:
+        blocks.append({"type": "image", "source": {"type": "base64", "media_type": im["media_type"], "data": im["data"]}})
+    return blocks
+
+
+async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None, meta: dict | None = None,
+                 images: list[dict] | None = None, image_note: str = "") -> str:
     """trace, when given, collects the names of the tools the model called (the eval checks it)."""
     dl_calls: list[dict] = []        # dashboard_links inputs → Details "Graphs:" footer
     kibana_urls: list[str] = []      # kibana_url values returned by the log tools
@@ -306,6 +358,13 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
     prompt = f"{clock}\n{_env_line()}\n\n{question}"
     if thread_context:
         prompt = f"{clock}\n{_env_line()}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
+    images = images or []
+    if images:
+        names = ", ".join(f"{im.get('name')} ({im.get('bytes', 0) // 1024} KB)" for im in images)
+        prompt += (f"\n\nATTACHED SCREENSHOT(S): {names}. Read them FIRST: quote the exact error text, ids (SID / PID / order), "
+                   "prices and percentages they show, tag those facts [observed in screenshot], and use them as the question's facts.")
+    if image_note:
+        prompt += f"\n\nScreenshot note: {image_note} — say in one clause what could not be read."
     stats: dict = {}
     t_start = time.time()
     audit_base = {"question": question[:300], **(meta or {})}
@@ -318,7 +377,13 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
         client = ClaudeSDKClient(options=build_options())
         await client.connect()
         try:
-            await client.query(prompt)
+            if images:
+                async def _stream():
+                    yield {"type": "user", "message": {"role": "user", "content": _prompt_blocks(prompt, images)},
+                           "parent_tool_use_id": None, "session_id": "default"}
+                await client.query(_stream())
+            else:
+                await client.query(prompt)
             async for msg in client.receive_response():
                 if isinstance(msg, AssistantMessage):
                     has_tool_use = any(type(b).__name__ == "ToolUseBlock" for b in msg.content)
@@ -662,19 +727,21 @@ def _strip_mentions(text: str) -> str:
     return text.strip()
 
 
-async def _thread_context(client, channel: str, thread_ts: str, current_ts: str) -> str:
+async def _thread_context(client, channel: str, thread_ts: str, current_ts: str) -> tuple[str, list]:
+    """(text of the thread so far, image files posted in it) — the screenshot usually sits on the parent post."""
     try:
         res = await client.conversations_replies(channel=channel, ts=thread_ts, limit=THREAD_MSGS)
     except Exception:
         log.warning("could not fetch thread %s/%s", channel, thread_ts, exc_info=True)
-        return ""
-    lines = []
+        return "", []
+    lines, files = [], []
     for m in res.get("messages", []):
         if m.get("ts") == current_ts or m.get("user") == BOT_USER_ID:
             continue
         who = m.get("user") or m.get("username") or m.get("bot_id") or "?"
         lines.append(f"- {who}: {_strip_mentions(m.get('text', ''))}")
-    return "\n".join(lines)
+        files += [f for f in (m.get("files") or []) if str(f.get("mimetype") or "").startswith("image/")]
+    return "\n".join(lines), files
 
 
 async def _handle(event, say, client):
@@ -685,6 +752,9 @@ async def _handle(event, say, client):
     if _dedup(channel, event["ts"]):
         return
     question = _strip_mentions(event.get("text", ""))
+    own_files = [f for f in (event.get("files") or []) if str(f.get("mimetype") or "").startswith("image/")]
+    if not question and own_files:
+        question = "What does the attached screenshot show, and what should on-call do about it?"
     if not question:
         await say(text="Ask me an offers question — e.g. \"why is offer 123 not visible on product 456?\"", thread_ts=thread)
         return
@@ -700,9 +770,13 @@ async def _handle(event, say, client):
         await client.chat_update(channel=channel, ts=ack_ts,
                                  text=f"{LOADING} still investigating — {n_tools} checks done, {int(elapsed // 60)} min {int(elapsed % 60)} s elapsed…")
 
-    ctx = await _thread_context(client, channel, thread, event["ts"]) if event.get("thread_ts") else ""
+    ctx, thread_files = (await _thread_context(client, channel, thread, event["ts"])) if event.get("thread_ts") else ("", [])
+    images, image_note = await _slack_images(own_files + thread_files, os.environ.get("SLACK_BOT_TOKEN", ""))
+    if images or image_note:
+        log.info("screenshots: %d read (%s)%s", len(images), ", ".join(str(i.get("name")) for i in images), f"; note: {image_note}" if image_note else "")
     t0 = time.time()
-    text = await answer(question, ctx, progress=progress, meta={"channel": channel, "user": event.get("user", ""), "thread_ts": thread})
+    text = await answer(question, ctx, progress=progress, meta={"channel": channel, "user": event.get("user", ""), "thread_ts": thread, "images": len(images)},
+                        images=images, image_note=image_note)
     card, details = _split_details(text)
     posted = await say(text=to_slack(card), thread_ts=thread)
     if details:

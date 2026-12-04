@@ -77,6 +77,16 @@ not a chat assistant.
 - A question from months ago (the eval replays real threads with "asked on <date>") is answered for THAT date where the
   tools allow (from_ist/to_ist windows, event windows, opt-in dates); say when live data no longer shows the old state.
 
+## Screenshots in the message
+Sellers and ops paste panel errors, app prices and dashboard crops. When the prompt says ATTACHED SCREENSHOT(S):
+- read them first and quote what they literally show — the error text ("Price validation failed WDRP…", "Something went
+  wrong"), the SID / PID / catalog / order ids, prices and percentages, the tab or screen — tagged `[observed in screenshot]`;
+  those are the question's facts, then run the normal checks with the ids read from the image;
+- an app price screenshot → the price breakdown you see (MRP / strike-off / final / UPI) decides whether it is an offer or a
+  pricing question (`references/business-glossary.md`); a panel error → the opt-in recipe with that exact text;
+- never guess what an unreadable image says: say "screenshot unreadable (reason)" in one clause and ask for the text; when
+  the prompt carries a *Screenshot note* (not downloadable — missing files:read scope, too large), say so in one clause.
+
 ## Services, owners, where things live
 - Deployables (Envoy cluster names, `cluster="gke-supply-prd-ase1a"` BU):
   `prd-offer-platform_prd-offer-platform-primary_80` (gRPC, the main read path ~70–110k rps),

@@ -394,6 +394,29 @@ def test_wdrp_rule_matches_supplier_optin_go():
     assert offers_tools._floor_disc(100, 7) == 93          # multiply before dividing: 100*(93)/100 = 93, not 92
 
 
+def test_slack_images_download_and_notes():
+    import base64 as _b64
+    real = main._fetch_slack_file
+    async def fake(url, token):
+        if "login" in url:
+            return 200, "text/html; charset=utf-8", b"<!DOCTYPE html><html>login</html>"
+        return 200, "image/png", b"\x89PNG\r\n\x1a\nfakebytes"
+    main._fetch_slack_file = fake
+    try:
+        files = [{"id": "F1", "name": "panel.png", "mimetype": "image/png", "size": 1200, "url_private_download": "https://files.slack.com/ok/panel.png"},
+                 {"id": "F1", "name": "dup.png", "mimetype": "image/png", "size": 1200, "url_private_download": "https://files.slack.com/ok/dup.png"},
+                 {"id": "F2", "name": "video.mp4", "mimetype": "video/mp4", "size": 5, "url_private_download": "https://files.slack.com/ok/v.mp4"},
+                 {"id": "F3", "name": "huge.jpg", "mimetype": "image/jpeg", "size": 9 * 1024 * 1024, "url_private_download": "https://files.slack.com/ok/huge.jpg"},
+                 {"id": "F4", "name": "noscope.png", "mimetype": "image/png", "size": 1000, "url_private_download": "https://files.slack.com/login/x.png"}]
+        images, note = asyncio.run(main._slack_images(files, "xoxb-test"))
+    finally:
+        main._fetch_slack_file = real
+    assert len(images) == 1 and images[0]["name"] == "panel.png" and images[0]["media_type"] == "image/png" and _b64.b64decode(images[0]["data"]).startswith(b"\x89PNG"), images
+    assert "huge.jpg skipped" in note and "files:read" in note and "noscope.png" in note, note
+    blocks = main._prompt_blocks("q", images)
+    assert blocks[0] == {"type": "text", "text": "q"} and blocks[1]["type"] == "image" and blocks[1]["source"]["media_type"] == "image/png"
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):
