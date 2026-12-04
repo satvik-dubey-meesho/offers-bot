@@ -490,6 +490,18 @@ def test_declared_headers_and_gated_services():
                 assert pname in spec["params"], f"{svc}.{name}: header {hname} <- unknown param {pname}"
 
 
+def test_audience_scrub_and_spend_limit_guard():
+    t = ("*SID 1 — by design*\n• Opt-in type not readable on this bot (needs OFFERS\\_API\\_HEADERS to confirm) [observed]\n"
+         "*Do:* L0 — nothing\n---DETAILS---\n• type: needs OFFERS_API_HEADERS on the bot")
+    out = main._scrub_for_audience(t, "ops")
+    card, details = out.split("---DETAILS---")
+    assert "HEADERS" not in card and "to be confirmed by the opt-in owner" in card and "needs OFFERS_API_HEADERS" in details
+    assert main._scrub_for_audience(t, "tech") == t                                       # engineers see the env name
+    assert main._scrub_for_audience("*x*\n• set `OPTIN_API_HEADERS` first", "product") == "*x*\n• (to be confirmed by the opt-in owner / category ops)"
+    assert main._API_ERR_RX.search("You've hit your org's monthly spend limit · run /usage-credits to ask your admin")
+    assert main._API_ERR_RX.search("API Error: Connection closed mid-response") and not main._API_ERR_RX.search("*offer-platform UP* — 78k rps")
+
+
 def test_persona_questions_are_wellformed():
     import json as _json
     qs = _json.load(open(os.path.join(os.path.dirname(__file__), "corpus", "personas.json")))

@@ -285,6 +285,21 @@ def build_options() -> ClaudeAgentOptions:
     )
 
 
+_ENV_GAP_RX = re.compile(r"\s*\(?\b(?:needs|requires|set|until|without)\s+(?:the\s+)?`?(?:OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\_API\\_HEADERS|OPTIN\\_API\\_HEADERS|EVENT\\_SERVICE\\_HEADERS)`?[^)\n]*\)?", re.I)
+_ENV_NAME_RX = re.compile(r"`?(?:OFFERS|OPTIN|EVENT_SERVICE|OFFERS\\_API|OPTIN\\_API|EVENT\\_SERVICE)\\?_?(?:API\\?_?)?HEADERS`?")
+
+
+def _scrub_for_audience(text: str, audience: str) -> str:
+    """A KAM's or PM's card never names an environment variable: the "needs OFFERS_API_HEADERS" gap clause becomes
+    "(to be confirmed by the opt-in owner)" in the card; the Details part keeps the exact name for the engineer."""
+    if audience not in ("ops", "product") or not text:
+        return text
+    parts = _DETAILS_RX.split(text, maxsplit=1)
+    card = _ENV_GAP_RX.sub(" (to be confirmed by the opt-in owner / category ops)", parts[0])
+    card = _ENV_NAME_RX.sub("the opt-in API", card)
+    return card + ("\n---DETAILS---\n" + parts[1] if len(parts) > 1 else "")
+
+
 _KIBANA_RX = re.compile(r'"kibana_url":\s*"([^"]+)"')
 _DL_SUFFIX = "dashboard_links"
 
@@ -515,13 +530,14 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
         log.error("model stream error surfaced as text: %s", text[:160])
         _audit(**audit_base, outcome="stream_error", elapsed_s=round(time.time() - t_start), n_tools=n_tools, tools=list(trace or [])[:40], **stats)
         return ":warning: The model connection dropped mid-answer (%d checks done) — re-ask in a minute." % n_tools
+    text = _scrub_for_audience(text, audience)
     text = _with_graphs(text, dl_calls, kibana_urls)
     _audit(**audit_base, outcome="ok" if text else "empty", elapsed_s=round(time.time() - t_start), n_tools=n_tools, tools=list(trace or [])[:40],
            card_chars=len(text.split("---DETAILS---")[0]) if text else 0, has_details="---DETAILS---" in (text or ""), **stats)
     return text or "No grounded answer found. Add a service / API / offer id and re-ask, or post in #offers-tech-only."
 
 
-_API_ERR_RX = re.compile(r"^API Error:|Connection closed mid-response|The response above may be incomplete", re.M)
+_API_ERR_RX = re.compile(r"(?i)spend limit|usage-credits|monthly (spend|usage) limit|rate.?limit(ed)?\b.*(try again|retry)|" + r"^API Error:|Connection closed mid-response|The response above may be incomplete", re.M)
 _DETAILS_RX = re.compile(r"^\s*-{3,}\s*DETAILS\s*-{3,}\s*$", re.M | re.I)
 CARD_MAX_CHARS = int(os.environ.get("OFFERS_BOT_CARD_MAX_CHARS", "1000"))
 CARD_MAX_LINES = int(os.environ.get("OFFERS_BOT_CARD_MAX_LINES", "11"))
