@@ -58,8 +58,9 @@ async def run_one(q, out_dir, sem):
     for bad in q.get("must_not", []):
         if re.search(bad, shown, re.I):
             flags.append(f"must_not matched: {bad!r}")
+    card_text = re.sub(r"<[^<>]*>", "", card)                   # evidence links may name a dashboard ("Envoy gRPC"); the prose may not
     for bad in q.get("card_must_not", []):                      # the card for a PM / KAM must not carry internals
-        if re.search(bad, card, re.I):
+        if re.search(bad, card_text, re.I):
             flags.append(f"card_must_not matched (audience {q.get('audience', '?')}): {bad!r}")
     for good in q.get("must", []):
         if not re.search(good, shown, re.I):

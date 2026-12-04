@@ -64,7 +64,9 @@ audiences:
         suppliers / events were affected (a number from a tool, or "count unavailable — <where it lives>"), whether it is
         fixed and what prevents a repeat, and which team owns the follow-up. No tool names, PromQL, gRPC codes, pod names
         or cache tiers in the card — those go after ---DETAILS--- for the engineer reading along. Translate ids: "event
-        1020 (the Dec 6 sale)", "program BASE". Never "by design" without saying the rule in one sentence.
+        1020 (the Dec 6 sale)", "program BASE". Never "by design" without saying the rule in one sentence. Keep the
+        [observed] / [inferred] tags on every bullet (they tell the reader what was measured and what was reasoned), keep
+        bullets under 110 characters (one fact each, no bold sub-labels inside a bullet), exact IST times, never "~".
     ops:
       label: KAM / category ops / seller support / BizOps
       voice: >-
@@ -74,4 +76,5 @@ audiences:
         service names, no metrics, no gRPC, no cache tiers, no Scylla / ES / Kafka, no code references in the card. An
         escalation to @offers-oncall (L2) only when a platform fault is PROVEN by a tool result (an error line, a failing
         count, a stuck task) — otherwise the Do line says the L0/L1 action and when to come back ("if the retry at the
-        next hour still fails, share SID + time here"). Numbers the on-call would want go after ---DETAILS---.
+        next hour still fails, share SID + time here"). Numbers the on-call would want go after ---DETAILS---. Keep the
+        [observed] / [inferred] tags on every bullet, bullets under 110 characters, exact IST times, never "~".
