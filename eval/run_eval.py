@@ -23,13 +23,14 @@ async def run_one(q, out_dir, sem):
     async with sem:
         t0 = time.time()
         trace: list = []
-        ans = await main.answer(q["question"], trace=trace)
+        ans = await main.answer(q["question"], trace=trace, audience=q.get("audience", ""))
         dt = time.time() - t0
     path = os.path.join(out_dir, f"{q['id']}.md")
     card, details = main._split_details(ans)
     with open(os.path.join(out_dir, "answers.jsonl"), "a") as jf:   # structured copy for eval/rate.py
-        jf.write(json.dumps({"id": q["id"], "question": q["question"], "card": card, "details": details, "raw": ans,
-                             "elapsed_s": round(dt), "tools": trace, "gt": q.get("gt")}, ensure_ascii=False) + "\n")
+        jf.write(json.dumps({"id": q["id"], "question": q["question"], "audience": q.get("audience", ""), "card": card,
+                             "details": details, "raw": ans, "elapsed_s": round(dt), "tools": trace, "gt": q.get("gt")},
+                            ensure_ascii=False) + "\n")
     with open(path, "w") as f:                                  # what Slack would show, then the raw model text
         f.write(f"# {q['id']} — {q['question']}\n\n_expect:_ {q.get('expect','')}\n\n_elapsed:_ {dt:.0f}s · "
                 f"_tools:_ {', '.join(trace) or 'none'}\n\n"
@@ -57,6 +58,9 @@ async def run_one(q, out_dir, sem):
     for bad in q.get("must_not", []):
         if re.search(bad, shown, re.I):
             flags.append(f"must_not matched: {bad!r}")
+    for bad in q.get("card_must_not", []):                      # the card for a PM / KAM must not carry internals
+        if re.search(bad, card, re.I):
+            flags.append(f"card_must_not matched (audience {q.get('audience', '?')}): {bad!r}")
     for good in q.get("must", []):
         if not re.search(good, shown, re.I):
             flags.append(f"must missing: {good!r}")

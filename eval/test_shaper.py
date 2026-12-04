@@ -441,6 +441,65 @@ def test_source_channel_is_read_only():
     assert main._read_only_channel(main.SHADOW_FROM) and not main._read_only_channel(main.SHADOW_TO) and not main._read_only_channel("D123")
 
 
+def test_audience_detection_and_prompt_line():
+    assert main._audience("C08G1QDEBBL", "is the JFM tool open till 10th?") == "ops"          # #offers-ops → ops
+    assert main._audience("C092556N1MF", "anything") == "tech"                                   # tech-only channel
+    assert main._audience("C032Q9TMH2A", "offer-platform 5xx spike, gRPC Internal on FetchUserOffersV3 — rca?") == "tech"
+    assert main._audience("C032Q9TMH2A", "Seller SID 1226671 says only 1 catalog is eligible in the winter sale opt-in") == "ops"
+    assert main._audience("C032Q9TMH2A", "What was the user impact of yesterday's failure and is it fixed? for the PRD") == "product"
+    assert main._audience("C032Q9TMH2A", "[product] why did offers of event 1020 fail") == "product"   # explicit tag wins
+    assert main._audience("C032Q9TMH2A", "answer for KAM: why is supplier 4211430 getting a price error") == "ops"
+    assert main._audience("", "hello") == main.AUDIENCE_DEFAULT
+    line = main._audience_line("ops")
+    assert line.startswith("AUDIENCE: ops") and "escalation ladder" in line and "No service names" in line
+    assert main._audience_line("nope") == ""
+
+
+def test_declared_headers_and_gated_services():
+    os.environ["OPTIN_API_HEADERS"] = '{"client-id": "x", "client-token": "y"}'
+    os.environ["OFFERS_API_HEADERS"] = '{"client-id": "x", "client-token": "y"}'
+    try:
+        c = offers_tools.DeclaredClient("optin_api")
+        p = c._params("sup_optin", {"optin_id": "77", "supplier_id": "1226671"})
+        assert c._route("sup_optin", p) == ("/v2/supplier/optin/77", {})
+        assert c._headers("sup_optin", p) == {"entity-type": "SUPPLIER", "supplier-id": "1226671"}   # per-call identity headers
+        assert list(c.headers) == ["client-id", "client-token"]                                     # the service key from env
+        p = c._params("excel_status", {"optin_id": "77", "supplier_id": "5"})
+        assert c._route("excel_status", p) == ("/v1/excel/upload/status", {"opt_in_id": "77", "type": "VIEW"})
+        o = offers_tools.DeclaredClient("offers_api")
+        p = o._params("panel_product_supplier", {"product_id": "495288648", "supplier_id": "1226671"})
+        assert o._route("panel_product_supplier", p)[0] == "/admin/debug/panel/product-supplier/495288648/1226671"
+        assert o._headers("panel_product_supplier", p) == {}
+        assert "offers_api" not in offers_tools.gated_services() and "optin_api" not in offers_tools.gated_services()
+    finally:
+        os.environ.pop("OPTIN_API_HEADERS"); os.environ.pop("OFFERS_API_HEADERS")
+    gated = offers_tools.gated_services()
+    assert gated.get("offers_api") == "OFFERS_API_HEADERS" and gated.get("optin_api") == "OPTIN_API_HEADERS"
+    assert "mcp__optin_api__* (needs OPTIN_API_HEADERS)" in main._env_line() and "never guess the fact" in main._env_line()
+    # every declared route is a GET template with only declared params in it
+    doc = offers_tools.load_endpoints()
+    for svc in ("offers_api", "optin_api"):
+        for name, spec in doc["services"][svc]["tools"].items():
+            paths = spec["path"].values() if isinstance(spec.get("path"), dict) else [spec["path"]]
+            for t in paths:
+                if t is None: continue
+                import re as _re
+                for var in _re.findall(r"{(\w+)}", t):
+                    assert var in (spec.get("params") or {}) or var in (spec.get("derive") or {}), f"{svc}.{name}: {var}"
+            for hname, pname in (spec.get("headers") or {}).items():
+                assert pname in spec["params"], f"{svc}.{name}: header {hname} <- unknown param {pname}"
+
+
+def test_persona_questions_are_wellformed():
+    import json as _json
+    qs = _json.load(open(os.path.join(os.path.dirname(__file__), "corpus", "personas.json")))
+    assert {q["audience"] for q in qs} == {"tech", "product", "ops"}
+    for q in qs:
+        assert q["gt"]["human_answer"] and any("Do:" in m for m in q["must"])
+        if q["audience"] in ("ops", "product"):
+            assert q.get("card_must_not"), q["id"]                                            # no internals in their card
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

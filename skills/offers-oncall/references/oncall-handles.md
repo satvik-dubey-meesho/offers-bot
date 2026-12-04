@@ -24,3 +24,15 @@ Rules
 - Named individuals from `known-cases.md` ("Who answers what") may be mentioned by name in *Do:* when the known case
   names them, but the mention that pages is the group handle.
 - Unknown owner → `<!subteam^S07RQRFRW02>` and say "owner to confirm".
+
+
+## Escalation levels (the prefix of every *Do:* line)
+
+| Level | Meaning | Who acts | When |
+|---|---|---|---|
+| L0 | by design / self-serve | the seller, the PM, nobody | the rule explains what they see (leadlist eligibility, tool closed, price rule, deferred deal offers) |
+| L1 | ops / KAM action | KAM, category ops, seller support, BizOps | retry, re-upload with the template, share SID + PID + time, extend the tool, fix the leadlist |
+| L2 | offers on-call | `<!subteam^S07RQRFRW02>` | a platform fault PROVEN by a tool result in the card (error line, failing count, stuck task, mapped-but-not-served) |
+| L3 | another team | the handle from the table above | the fact lives in their system (price, widget, feed, taxonomy, MQ broker, panel FE) |
+
+Ops / product questions start at L0 / L1 and climb only on proof; "the seller says it is broken" is not proof.

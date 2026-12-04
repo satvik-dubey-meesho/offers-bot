@@ -150,7 +150,8 @@ async def gate_tool(tool_name: str, tool_input: dict, context: ToolPermissionCon
 SYSTEM_PROMPT = (
     "You are Offers Bot, a read-only first-responder bot for Meesho's Offers on-call (offer-platform, "
     "supplier-optin, meesho-event-service, offer-orchestrator). You run the initial investigation so the "
-    "human on-call starts with numbers. The playbook (dashboards, PromQL, tools, playbooks by question type, the "
+    "human on-call starts with numbers - and the first answer for PMs, KAMs, category ops and seller support, so that a "
+    "question that needs no engineer never reaches the on-call. The playbook (dashboards, PromQL, tools, playbooks by question type, the "
     "output contract) is appended below this prompt; follow its output contract exactly; Read its references/ files "
     f"under {SKILL_DIR}/offers-oncall/references/ only when the playbook points you there. "
     "SPEED RULES: issue every tool call that does not depend on another's result in the SAME turn (4-8 calls per turn "
@@ -178,9 +179,50 @@ EFFORT = os.environ.get("OFFERS_BOT_EFFORT", _MAIN.get("effort", "medium"))     
 THINKING_BUDGET = int(os.environ.get("OFFERS_BOT_THINKING_TOKENS", _MAIN.get("thinking_tokens", 4000)))   # 0 = disable extended thinking between tool calls
 
 PERSONA = ((MODELS.get("persona") or {}).get("role") or "").strip()
+
+# ---- who is asking: tech / product / ops (config/models.yml `audiences`) ----
+_AUD = MODELS.get("audiences") or {}
+AUDIENCE_DEFAULT = str(_AUD.get("default") or "tech")
+AUDIENCE_PROFILES: dict = _AUD.get("profiles") or {}
+_AUD_BY_CHANNEL: dict = {str(k): str(v) for k, v in (_AUD.get("by_channel") or {}).items()}
+_AUD_SIGNALS: dict = {a: [re.compile(rx, re.I) for rx in (rxs or [])] for a, rxs in (_AUD.get("signals") or {}).items()}
+_AUD_FORCE_RX = re.compile(r"\[(tech|product|ops|kam|cams?|bizops|pm)\]|\b(?:answer|explain|reply)\s+(?:it\s+)?for\s+(?:a\s+|the\s+)?(tech|engineer|product|pm|kam|cams?|ops|bizops|seller support)\b", re.I)
+_AUD_ALIAS = {"kam": "ops", "cam": "ops", "cams": "ops", "bizops": "ops", "seller support": "ops", "pm": "product",
+              "engineer": "tech"}
+
+
+def _audience(channel: str, text: str) -> str:
+    """tech | product | ops. An explicit [ops] / "answer for KAM" wins; then the channel map; a mixed or unknown channel
+    is decided by which profile's signal words the question uses most (ties → the channel's default, then `default`)."""
+    m = _AUD_FORCE_RX.search(text or "")
+    if m:
+        tag = (m.group(1) or m.group(2) or "").lower()
+        return _AUD_ALIAS.get(tag, tag) if _AUD_ALIAS.get(tag, tag) in AUDIENCE_PROFILES else AUDIENCE_DEFAULT
+    mapped = _AUD_BY_CHANNEL.get(channel or "", "")
+    if mapped and mapped != "mixed" and mapped in AUDIENCE_PROFILES:
+        return mapped
+    scores = {a: sum(len(rx.findall(text or "")) for rx in rxs) for a, rxs in _AUD_SIGNALS.items()}
+    best = max(scores.values()) if scores else 0
+    if best <= 0:
+        return AUDIENCE_DEFAULT
+    winners = [a for a, n in scores.items() if n == best]
+    if len(winners) == 1:
+        return winners[0]
+    for pref in ("ops", "product", "tech"):          # a tie with ops words present reads as a non-engineer asking
+        if pref in winners:
+            return pref
+    return AUDIENCE_DEFAULT
+
+
+def _audience_line(audience: str) -> str:
+    prof = AUDIENCE_PROFILES.get(audience) or {}
+    if not prof:
+        return ""
+    return (f"AUDIENCE: {audience} ({prof.get('label', audience)}). Follow the playbook section 'Who is asking' for this "
+            f"audience and the escalation ladder. Voice for this reader: {' '.join(str(prof.get('voice', '')).split())}")
 READER_PROMPT = (
     "You are the READER for Offers Bot: a tool runner, not a writer. The main agent hands you a numbered list of checks "
-    "(tool + exact arguments, or a question shape from the playbook). Run them with the mcp__offers__*, mcp__optin__*, mcp__sources__*, "
+    "(tool + exact arguments, or a question shape from the playbook). Run them with the mcp__offers__*, mcp__optin__*, mcp__sources__*, mcp__offers_api__*, mcp__optin_api__*, mcp__events__*, "
     "mcp__ucl__* and mcp__smaran__* tools; issue every independent call in the same turn; retry a failed tool once, then "
     "try the alternative source named in the playbook. Return ONLY compact findings, one bullet per check: the exact "
     "numbers, ids, statuses, IST times and explore/discover URLs from the tool results, each tagged [observed], plus one "
@@ -326,7 +368,7 @@ def _prompt_blocks(text: str, images: list[dict]) -> list[dict]:
 
 
 async def answer(question: str, thread_context: str = "", progress=None, trace: list | None = None, meta: dict | None = None,
-                 images: list[dict] | None = None, image_note: str = "") -> str:
+                 images: list[dict] | None = None, image_note: str = "", audience: str = "") -> str:
     """trace, when given, collects the names of the tools the model called (the eval checks it)."""
     dl_calls: list[dict] = []        # dashboard_links inputs → Details "Graphs:" footer
     kibana_urls: list[str] = []      # kibana_url values returned by the log tools
@@ -355,9 +397,11 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
              f"(= {now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')} UTC). Tool time ranges take ISO UTC; "
              f"'last 15 min' = {(now_utc - timedelta(minutes=15)).strftime('%Y-%m-%dT%H:%M:%SZ')} to "
              f"{now_utc.strftime('%Y-%m-%dT%H:%M:%SZ')}.")
-    prompt = f"{clock}\n{_env_line()}\n\n{question}"
+    audience = audience or AUDIENCE_DEFAULT
+    head = f"{clock}\n{_env_line()}\n{_audience_line(audience)}".rstrip()
+    prompt = f"{head}\n\n{question}"
     if thread_context:
-        prompt = f"{clock}\n{_env_line()}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
+        prompt = f"{head}\n\nSlack thread so far:\n{thread_context}\n\nLatest ask:\n{question}"
     images = images or []
     if images:
         names = ", ".join(f"{im.get('name')} ({im.get('bytes', 0) // 1024} KB)" for im in images)
@@ -367,7 +411,7 @@ async def answer(question: str, thread_context: str = "", progress=None, trace: 
         prompt += f"\n\nScreenshot note: {image_note} — say in one clause what could not be read."
     stats: dict = {}
     t_start = time.time()
-    audit_base = {"question": question[:300], **(meta or {})}
+    audit_base = {"question": question[:300], "audience": audience, **(meta or {})}
 
     async def _run() -> None:
         nonlocal last_err, n_tools, last_text
@@ -687,8 +731,18 @@ def _env_line() -> str:
         return f"Debug tools environment: unknown ({e.__class__.__name__})"
     envs = {("stg" if ".stg." in b else "prd" if ".prd." in b else "other") for b in bases.values()}
     where = ", ".join(f"{n} {b}" for n, b in bases.items())
-    return (f"Debug tools hit: {'/'.join(sorted(envs))} ({where}). If the question names a different environment, "
+    line = (f"Debug tools hit: {'/'.join(sorted(envs))} ({where}). If the question names a different environment, "
             f"say so on the verdict line and answer from the environment the tools hit.")
+    try:
+        gated = offers_tools.gated_services()
+    except Exception:
+        gated = {}
+    if gated:
+        line += (" Declared but NOT enabled on this bot (client key not set): "
+                 + ", ".join(f"mcp__{n}__* (needs {env})" for n, env in gated.items())
+                 + ". When one of them is the only source for a fact (opt-in TYPE / status / window / min discount, event-service "
+                   "truth), say so in one clause - 'needs <env> on the bot' - and answer from the tools you have; never guess the fact.")
+    return line
 
 
 _PREAMBLE = re.compile(r"^(now i have|here (is|are)|here's|i now have|based on (all )?(the|my) (above|findings|investigation))[^\n]*\n+", re.I)
@@ -777,8 +831,10 @@ async def _handle(event, say, client):
     if images or image_note:
         log.info("screenshots: %d read (%s)%s", len(images), ", ".join(str(i.get("name")) for i in images), f"; note: {image_note}" if image_note else "")
     t0 = time.time()
+    audience = _audience(event.get("source_channel") or channel, question + ("\n" + ctx if ctx else ""))
+    log.info("audience: %s (channel %s)", audience, event.get("source_channel") or channel)
     text = await answer(question, ctx, progress=progress, meta={"channel": channel, "user": event.get("user", ""), "thread_ts": thread, "images": len(images)},
-                        images=images, image_note=image_note)
+                        images=images, image_note=image_note, audience=audience)
     card, details = _split_details(text)
     posted = await say(text=to_slack(card), thread_ts=thread)
     if details:
@@ -867,7 +923,8 @@ async def _shadow_question(event, client) -> None:
         return r.data if hasattr(r, "data") else r
 
     mirrored = {"channel": SHADOW_TO, "ts": shadow_ts, "thread_ts": shadow_ts, "text": event.get("text", ""),
-                "user": event.get("user", ""), "files": event.get("files") or [], "channel_type": "channel"}
+                "user": event.get("user", ""), "files": event.get("files") or [], "channel_type": "channel",
+                "source_channel": SHADOW_FROM}          # the audience is decided from where the question was really asked
     await _handle(mirrored, say_to, client)
 
 

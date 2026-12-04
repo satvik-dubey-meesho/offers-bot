@@ -452,3 +452,218 @@ services:
           optin_id: {type: int}
         path: /debug/supplier-product/aggregate
         query: {fields: fields, supplier_id: supplier_id, optin_id: optin_id}
+      optin_sale_insight_row:
+        description: >-
+          The sale-insight row (Scylla) behind the panel's "sale insight" card for (supplier_id, event_id, product_id):
+          insights_metadata and the competitor list the supplier is shown. 404 "no insight row" = nothing computed for
+          that product. Read-only.
+        params:
+          supplier_id: {type: int, required: true}
+          event_id: {type: int, required: true}
+          product_id: {type: int, required: true}
+        path: /debug/sale-insight/row
+        query: {supplier_id: supplier_id, event_id: event_id, product_id: product_id}
+
+  offers_api:
+    # offer-platform-go's AUTHENTICATED read routes (same host as `offers`; the debug panel BFF under /admin/debug/panel and
+    # /v2/debug/panel/offer — internal/controller/debug/panel_controller.go). They sit behind ClientValidationHTTPMiddleware
+    # (internal/router/http/init.go excludes only /health and /debug/), so the bot needs a client id + token registered in
+    # offer-platform-go's auth table: set OFFERS_API_HEADERS='{"client-id": "<id>", "client-token": "<token>"}' in
+    # /etc/offers-bot/env (ask @offers-backend for a read-only client). Until then the service is declared, not enabled.
+    # These routes answer the opt-in questions the /debug/* routes cannot: the opt-in TYPE (ALL / LEADLIST / SSCAT /
+    # SUPPLIERLIST), status, window, min discount, consent flag, file name — per event and per supplier.
+    base_url_env: OFFERS_DEBUG_BASE_URL
+    default_base_url: http://offer-platform-go-http.prd.meesho.int
+    headers_env: OFFERS_API_HEADERS
+    requires_env: OFFERS_API_HEADERS
+    timeout_env: OFFERS_DEBUG_TIMEOUT_S
+    source: offer-platform-go/internal/controller/debug/panel_controller.go (GET only; the POST products/fetch is deliberately absent)
+    tools:
+      panel_product_supplier:
+        description: >-
+          The debug panel's view of ONE (product_id, supplier_id): product details (taxonomy) and every event the pair has
+          offers under, grouped by event with event_type / name / category / window, and per timeslot the offer_id, the
+          offer detail, whether the product is opted in (optin_confirmed, optin_id, supplier_optin_id) and the
+          optin_window — optin_type (ALL / LEADLIST / SSCAT / SUPPLIERLIST), optin_status, start/end, is_consent_required,
+          eligibility_criteria_description, min_discount, recommended_discount_table_name. THE tool for "is this a leadlist
+          opt-in", "did the supplier consent", "which opt-in created this offer". Read-only.
+        params:
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /admin/debug/panel/product-supplier/{product_id}/{supplier_id}
+      panel_offer:
+        description: Offer details by offer id (UUID or composite) as the debug panel shows them (DB read). Read-only.
+        params:
+          offer_id: {type: offer_id, required: true}
+        path: /admin/debug/panel/offer/{offer_id}
+      panel_offer_lifecycle:
+        description: >-
+          Lifecycle A (opt-in side) for a supplier: supplier_optin (did the supplier opt in, flow INLINE or FILE,
+          opt_in_status, product counts total_opted_in / total_available, dates, min discounts, supplier_optin_id) and,
+          for FILE opt-ins, file_upload status (status, file_name, link, error.products / error.reason). Needs supplier_id;
+          optin_id narrows to one opt-in; rd_table_name optional. Partial failures come back as *_error fields. Read-only.
+        params:
+          supplier_id: {type: int, required: true}
+          optin_id: {type: int}
+          rd_table_name: {type: str}
+        path: /admin/debug/panel/offer-lifecycle
+        query: {sid: supplier_id, optin_id: optin_id, rd_table_name: rd_table_name}
+      offer_upload_jobs:
+        description: >-
+          Offer upload jobs (BizOps / scrap-table uploads through MeeUPP-Airflow): page, limit, source_value (the uploaded
+          table / source name) — status, counts, timestamps per job. "Was the scrap table X picked up?" starts here. Read-only.
+        params:
+          page: {type: int, default: "1"}
+          limit: {type: int, default: "10"}
+          source_value: {type: str}
+        path: /v2/debug/panel/offer/job/fetch
+        query: {page: page, limit: limit, source_value: source_value}
+      optins_by_event:
+        description: >-
+          Every opt-in configured under an EVENT id (supplier-optin admin, via the panel proxy): opt_in_response_list[].data
+          with optin_id, event_id / name / category, optin_type (ALL / LEADLIST / SSCAT / SUPPLIERLIST), optin_start_date /
+          optin_end_date (is the "tool" open?), optin_status, parent_optin_id, min_discount, fallback_recommended_discount,
+          recommended_discount_table_name, file_name / file_link (the leadlist file), is_consent_required, plus the event's
+          window and pagination. "Till when is the JFM tool open", "what is the min discount for BASE", "is winter sale a
+          leadlist opt-in" are answered here. Read-only.
+        params:
+          event_id: {type: token, required: true}
+          page: {type: int, default: "1"}
+          limit: {type: int, default: "20"}
+        path: /admin/debug/panel/optin/{event_id}/optins
+        query: {page: page, limit: limit}
+      optin_for_supplier:
+        description: >-
+          ONE supplier's state in ONE opt-in (supplier-optin supplier module, via the panel proxy): id, name, context
+          (INLINE = chose discounts in the panel, FILE = uploaded a sheet), opt_in_status, products.total_opted_in /
+          total_available, start/end and opt_in_start/end dates, min_discount(s), event_category, supplier_optin_id (the key
+          of the supplier_optin row). "Has supplier S opted in to opt-in O / how many products" is answered here. Read-only.
+        params:
+          optin_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /admin/debug/panel/optin/{optin_id}/supplier/{supplier_id}
+      optin_upload_status:
+        description: >-
+          Status of the discount FILE a supplier uploaded for an opt-in (FILE flow): status, file_name, link and, when it
+          failed, error.products (how many rejected) and error.reason. The answer to "my upload is stuck / failed". Read-only.
+        params:
+          optin_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /admin/debug/panel/optin/{optin_id}/suppliers/{supplier_id}/upload/status
+
+  optin_api:
+    # supplier-optin-go's AUTHENTICATED read routes (the supplier panel's own API and the admin-panel API), served by the
+    # same binary on supplier-optin-panel. Every route except /health and /debug/* passes ClientValidationHTTPMiddleware
+    # (internal/server/server.go), so the bot needs a client id + token from supplier-optin-go's auth table:
+    # set OPTIN_API_HEADERS='{"client-id": "<id>", "client-token": "<token>"}' in /etc/offers-bot/env (ask @offers-backend).
+    # Supplier-facing routes also need the supplier identity headers — declared per tool below (entity-type: SUPPLIER +
+    # supplier-id), exactly as the panel BFF sends them. GET only; events/fetch (POST) is deliberately absent.
+    base_url_env: OPTIN_DEBUG_BASE_URL
+    default_base_url: http://supplier-optin-panel.prd.meesho.int
+    headers_env: OPTIN_API_HEADERS
+    requires_env: OPTIN_API_HEADERS
+    timeout_env: OFFERS_DEBUG_TIMEOUT_S
+    source: supplier-optin-go internal/controller/optin_controller.go (/v2/supplier/*), admin_optin_controller (/admin/api/v2/optin), excel/controller.go (/v1/excel/*/status), deal_offer_disable_controller.go
+    tools:
+      sup_optins_for_event:
+        description: >-
+          What the supplier panel shows supplier S for event E (GET /v2/supplier/optins/{event_id} as the supplier):
+          event_details and opt_ins[] with id, program_type (BASE / FLASH / …), min_discount, display name,
+          eligible_for_participation, participation_lock_label (WHY the supplier cannot opt in, in the panel's words),
+          has_participated, start/end. 404 = event not found or no valid programs. Read-only.
+        params:
+          event_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /v2/supplier/optins/{event_id}
+        headers: {supplier-id: supplier_id}
+        static_headers: {entity-type: SUPPLIER}
+      sup_event:
+        description: >-
+          Event summary as supplier-optin-go caches it from event-service (GET /v2/supplier/event/{event_id}): id, name,
+          start/end, programs[] (id, type). 404 = not an active event for the panel. Read-only.
+        params:
+          event_id: {type: int, required: true}
+        path: /v2/supplier/event/{event_id}
+      sup_optin:
+        description: >-
+          ONE opt-in as supplier S sees it (GET /v2/supplier/optin/{optin_id}): event_details, participation_status
+          (total_eligible_products vs total_participated_products — the eligibility count the supplier sees), start/end,
+          min_discount, program_type, display name, recommended_bulk_discount_pct. 404 = no such opt-in. Read-only.
+        params:
+          optin_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /v2/supplier/optin/{optin_id}
+        headers: {supplier-id: supplier_id}
+        static_headers: {entity-type: SUPPLIER}
+      sup_optin_eligibility:
+        description: >-
+          Is supplier S eligible for opt-in O (GET /v2/supplier/optin/{optin_id}/eligibility → eligible true/false)? The
+          leadlist / SSCAT / supplier-list gate for one supplier, from the service that enforces it. Read-only.
+        params:
+          optin_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+        path: /v2/supplier/optin/{optin_id}/eligibility
+        headers: {supplier-id: supplier_id}
+        static_headers: {entity-type: SUPPLIER}
+      sup_sale_insight:
+        description: >-
+          The panel's sale-insight card for (supplier S, product P, event, program): the competitor / price insight the
+          supplier is shown while opting in. 404 = not available for this product; 503 = live competitor data missing. Read-only.
+        params:
+          product_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          event_id: {type: int, required: true}
+          program_id: {type: int, required: true}
+        path: /v2/supplier/sale-insight/{product_id}
+        query: {event_id: event_id, program_id: program_id}
+        headers: {supplier-id: supplier_id}
+        static_headers: {entity-type: SUPPLIER}
+      admin_optin:
+        description: >-
+          One opt-in from the admin panel API (GET /admin/api/v2/optin/{id}): event_id, program_id / program_ids,
+          opt_in_type (ALL / LEADLIST / SSCAT / SUPPLIERLIST), opt_in_start_time / end_time, minimum_discount, file URLs,
+          created_by, display copy. 404 when the opt-in is disabled. The direct answer to "what TYPE is opt-in O". Read-only.
+        params:
+          id: {type: int, required: true}
+        path: /admin/api/v2/optin/{id}
+      admin_optins:
+        description: >-
+          Valid opt-ins from the admin panel API filtered by event_id and/or program_id (GET /admin/api/v2/optin?event_id=&program_id=;
+          not paged): type, window, minimum discount, programs per opt-in. Read-only.
+        params:
+          event_id: {type: int}
+          program_id: {type: int}
+        any_of: [[event_id, program_id]]
+        path: /admin/api/v2/optin
+        query: {event_id: event_id, program_id: program_id}
+      optin_id_map:
+        description: >-
+          supplier-optin-go's opt-in id map (GET /v2/opt-ins/optin-id-map): how the Go service resolves legacy / alias opt-in
+          ids to its own rows. Use when an id from the panel does not match the id in a ticket. Read-only.
+        params: {}
+        path: /v2/opt-ins/optin-id-map
+      excel_status:
+        description: >-
+          Status of a supplier's discount-sheet download or upload for an opt-in (GET /v1/excel/{download|upload}/status,
+          type=VIEW is a pure read): the latest row with status, file link, counts and rejection reasons. "My sheet never
+          came / my upload shows processing" is answered here. Read-only.
+        params:
+          kind: {type: enum, values: [download, upload], default: upload}
+          optin_id: {type: int, required: true}
+          supplier_id: {type: int, required: true}
+          type: {type: str, default: "VIEW"}
+        path:
+          by: kind
+          download: /v1/excel/download/status
+          upload: /v1/excel/upload/status
+        query: {opt_in_id: optin_id, type: type}
+        headers: {supplier-id: supplier_id}
+        static_headers: {entity-type: SUPPLIER}
+      deal_offers_disable_status:
+        description: >-
+          Status of a deal-offer disable run for a destination event (GET /v1/admin/deal-offers/disable/status?destination_event_id=):
+          run / task state and safe_to_hand_over — required true before anyone edits the destination program's timeslots. Read-only.
+        params:
+          destination_event_id: {type: int, required: true}
+        path: /v1/admin/deal-offers/disable/status
+        query: {destination_event_id: destination_event_id}

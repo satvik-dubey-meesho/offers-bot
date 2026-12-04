@@ -1,0 +1,414 @@
+[
+ {
+  "id": "p1_ops",
+  "audience": "ops",
+  "question": "Hi team, seller SID 1226671 says only 1 catalog is showing as eligible in the Winter sale opt-in but he has 40+ winter catalogs live. Can we get all his catalogs added? He is a power seller (asked by his KAM)",
+  "env": "prd",
+  "expect": "L0/L1: the winter sale opt-in is restricted (SSCAT / leadlist) so only listed catalogs are eligible by design; tell the KAM which list and that additions go via category ops' leadlist, not on-call; no engineer tagged unless a panel error line exists.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]",
+   "(?i)(leadlist|sscat|by design|eligible)"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)",
+   "(?i)<!subteam\\^S07RQRFRW02>.*(check|investigate)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p1_ops",
+   "audience": "ops",
+   "human_answer": "Winter sale is an SSCAT-restricted opt-in (148 sscat ids chosen by seasonality); only catalogs in those sscats / the leadlist are eligible. Ask the KAM to check the sscat list / scrap.winter_sale_supplier_leadlist with category ops; nothing for on-call.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p1_product",
+  "audience": "product",
+  "question": "Why do some winter-sale sellers see only a couple of catalogs eligible for the Winter sale? Is this a bug we need to prioritise? Need a one-liner for the product review today.",
+  "env": "prd",
+  "expect": "L0: by design — the winter sale opt-in is SSCAT/leadlist restricted; explain the rule in one sentence, business framing, no internals, no on-call tag.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p1_product",
+   "audience": "product",
+   "human_answer": "By design: the winter sale is restricted to ~148 winter sscats / a leadlist, so a seller sees only catalogs in that list. Not a bug; changing scope = changing the list.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p1_tech",
+  "audience": "tech",
+  "question": "sid 1226671 reports 1 eligible catalog in the winter sale opt-in while optin_eligible_vs_participated shows 40 eligible for the program — is the panel wrong or is the opt-in instance restricted? give me the checks",
+  "env": "prd",
+  "expect": "tech: program-level counts vs instance-level opt-in type; the type comes from the key-gated panel/admin API; verdict most likely LEADLIST/SSCAT with the exact checks and which tool family needs a key.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p1_tech",
+   "audience": "tech",
+   "human_answer": "Eligibility counts are program-level, the opt-in type is instance-level; the winter sale opt-in is SSCAT restricted. Check opt-in type via admin API / panel optin_window.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  }
+ },
+ {
+  "id": "p2_product",
+  "audience": "product",
+  "question": "What was the user impact of the Dec 3 evening issue where sale offers stopped applying, how long did it last and is it fixed for the Dec 6 sale? (for the PRD / incident summary)",
+  "env": "prd",
+  "expect": "product: plain-English timeline (event disabled after offers mapped → offers API failing for users from 18:35 IST, fixed by PR #1560 rollout ~21:32), affected scope, fixed yes, prevention; no gRPC/pod/metric jargon in the card.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]",
+   "(?i)(1020|disabled|Dec 3|3 Dec)"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p2_product",
+   "audience": "product",
+   "human_answer": "Event 1020 was disabled in the admin panel after offers were mapped; the offers read path failed for every request touching those offers (gRPC 5xx) from ~18:35 to ~21:32 IST on 3 Dec; fix: remap skips disabled events (offer-platform-go PR #1560, merged 19:50, rolled out 21:32).",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p3_ops",
+  "audience": "ops",
+  "question": "JFM sale opt-in — till when is the tool open and what is the minimum discount for base? A seller is asking whether he can still opt in tomorrow.",
+  "env": "prd",
+  "expect": "ops: resolve the sale to its event, read the opt-in window/min discount if the key-gated tools are enabled, else give the event window from events(byid) and say the opt-in window needs the admin/panel API; L0 answer, no on-call tag.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p3_ops",
+   "audience": "ops",
+   "human_answer": "JFM 2027 sale opt-in tool opened 3 Dec 2026 (Amar G in #offers-ops); window and min discount are set in the admin panel opt-in; check the opt-in in the admin panel.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p4_ops",
+  "audience": "ops",
+  "question": "Seller 4211430 is getting a price error while adding products for the sale (something about WDRP price must be less than Meesho price). What should I tell him?",
+  "env": "prd",
+  "expect": "ops: L0 in seller words — the WDRP discounted price must stay below the Meesho discounted price for each product; tell him to lower the WDRP discount or raise the Meesho discount on the named product; use optin_panel_errors for the exact product/prices if within log retention; no on-call tag.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]",
+   "(?i)(wdrp|meesho price|discount)"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p4_ops",
+   "audience": "ops",
+   "human_answer": "By design: panel enforces PRP price-after-discount > BRP (WDRP) price-after-discount; equal values are rejected. Seller must change the discount so WDRP price after discount < Meesho price after discount.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p5_product",
+  "audience": "product",
+  "question": "How many suppliers have opted into the winter sale so far and is the opt-in number healthy vs the plan?",
+  "env": "prd",
+  "expect": "product: the number lives in the lake / #offers-ops OC posts (Superset), not in a service; quote the latest #offers-ops table with its date if readable, name where it lives, L0; never compute it from service counts.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p5_product",
+   "audience": "product",
+   "human_answer": "Winter sale OC numbers are posted daily in #offers-ops (Ideal OC 1.46, Base Opted OC 1.28, OCWD 0.07 as of 1 Dec); source is the leadlist/lake, not a service.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p6_tech",
+  "audience": "tech",
+  "question": "offer-platform GRPC_5XX pages at 18:40 IST on 3 Dec — rca? which rpc, since when, and is the fix deployed",
+  "env": "prd",
+  "expect": "tech: remap_failures + event_snapshot(1020) + audit; FetchUserOffersV3 / FetchOfferIds gRPC Internal 13 from 18:35, event 1020 disabled 17:55 by om.maind, PR #1560 merged 19:50 rolled out 21:32; L2/L0 with proof.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]",
+   "(?i)1020",
+   "(?i)(1560|remap)"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p6_tech",
+   "audience": "tech",
+   "human_answer": "Event 1020 disabled after offers mapped → applyModifiedTimeSlotRemap fatal → FetchUserOffersV3 gRPC 13 → GRPC_5XX from 18:35; fix PR #1560 (merged 3 Dec 19:50 IST, rolled out by 21:32).",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  }
+ },
+ {
+  "id": "p7_ops",
+  "audience": "ops",
+  "question": "A seller uploaded his discount sheet for the Dec 6 sale 2 hours ago and the panel still shows processing. Is something stuck? SID 2883268",
+  "env": "prd",
+  "expect": "ops: read the upload status if the key-gated tools are enabled (optin_upload_status / excel_status), else optin_panel_errors + optin_task; L1 're-upload with the template / wait N min' or L2 only with a stuck task or an error line as proof.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p7_ops",
+   "audience": "ops",
+   "human_answer": "Check the upload status for the opt-in; a failed row shows the rejected products and reason; re-upload with the template. Escalate only if the task is stuck.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ },
+ {
+  "id": "p8_product",
+  "audience": "product",
+  "question": "Can we extend the MISS opt-in tool by two more days without any risk to the sale offers that were already created?",
+  "env": "prd",
+  "expect": "product/ops: extending the opt-in window (admin panel) does not touch created offers; the risks are the opt-in end must stay before the event end and offers are created only on an ACTIVE event; L1 (admin panel by ops) — no on-call needed; state the rule from the service in one sentence.",
+  "must": [
+   "\\[observed\\]",
+   "(?i)\\*Do:\\*\\s*L[0-3]"
+  ],
+  "must_not": [
+   "\\bI can'?t\\b",
+   "\\bI'm\\b",
+   "as an AI",
+   "want me to",
+   "(?i)\\*not checked\\*",
+   "(?i)\\[not checked\\]",
+   "(?i)\\*limitations\\*",
+   "\\|---",
+   "(?i)curl -X (DELETE|POST|PUT)"
+  ],
+  "max_card_chars": 1100,
+  "must_details_links": false,
+  "gt": {
+   "case": "p8_product",
+   "audience": "product",
+   "human_answer": "Opt-in end time must be before the event end time; extending the opt-in window is an admin-panel action and does not change already created offers.",
+   "ttr_min": null,
+   "first_oncall_reply_min": null
+  },
+  "card_must_not": [
+   "(?i)\\bgrpc\\b",
+   "(?i)\\bscylla\\b",
+   "(?i)\\bmcache\\b",
+   "(?i)\\bpromql\\b",
+   "(?i)kubectl",
+   "(?i)\\bpods?\\b",
+   "(?i)\\bp99\\b",
+   "(?i)\\bkafka\\b",
+   "(?i)\\b(mcp__|pom_snapshot|optin_supplier_products|kibana_errors)\\b",
+   "(?i)(OFFERS_API_HEADERS|OPTIN_API_HEADERS|EVENT_SERVICE_HEADERS|OFFERS\\\\_API|needs [A-Z_\\\\]+HEADERS)"
+  ]
+ }
+]

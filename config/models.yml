@@ -33,3 +33,45 @@ caps:
   max_budget_usd: 5
   timeout_s: 600
   progress_every_s: 60
+
+# Who is asking — the same facts, three readers. main.py picks the audience from the channel (by_channel), then from the
+# wording of the question (signals), and prints the profile's voice rules into the prompt as AUDIENCE: … . A reader can force
+# one by writing [tech] / [product] / [ops] (or "answer for KAM") in the message. The playbook's "Who is asking" section
+# holds the escalation ladder (L0 by design · L1 ops/KAM action · L2 @offers-oncall with proof · L3 another team).
+audiences:
+  default: tech
+  by_channel:
+    C08G1QDEBBL: ops        # #offers-ops — KAMs, category ops, BizOps (OC / OCWD / leadlist / tool open-close / QC)
+    C032Q9TMH2A: mixed      # #offers-product-tech — PMs, ops, seller support and engineers together: decide by wording
+    C0CCLR5DE5A: mixed      # #offers-test — shadow copies of #offers-product-tech posts
+    C092556N1MF: tech       # #offers-tech-only
+    C03PW5LFBK5: tech       # #offers-infra-alerts
+    C04SL982YVA: tech       # #tech-incident-management
+  signals:                  # case-insensitive regexes over the question; the audience with the most hits wins a "mixed" channel
+    tech: ['\b(grpc|5xx|4xx|p99|p95|latency|pods?|hpa|kafka|consumer lag|\blag\b|scylla|mcache|dragonfly|redis|zk|zookeeper|deploy(ment)?|rollout|canary|argo|kibana|prometheus|promql|grafana|trace[_ ]?id|panic|timeout|oom|cpu|memory|rps|qps|error rate|envoy|offer-platform(-go)?|supplier-optin-go|event-service|mq|dlt|topic|partition|cache (miss|hit)|remap|rca|root cause|stack ?trace|code|pr #?\d+|hotfix)\b']
+    product: ['\b(prd|product (team|manager|requirement)|feature|experiment|a/?b test|metric|gmv|conversion|ctr|funnel|adoption|business impact|user impact|how many users|customers? (see|saw|facing)|app (shows|showing)|campaign|banner|launch|timeline|eta|roadmap|is it fixed|what happened yesterday|why did (the|our) sale|sale (performance|numbers)|impact on)\b']
+    ops: ['\b(oc|ocwd|ocwtd|wtd|opted|opt[- ]?in|leadlist|\bll\b|kam|kams|calling|cohort|tool (open|close|opened|closed|extend)|qc|seller|sellers|supplier says|supplier is|sid|pid|catalog|catalogs|panel|discount %|min(imum)? discount|wdrp|brp|prp|template|sheet|upload(ed)?|download|sale participation|something went wrong|error shown|screenshot|ticket|zendesk|freshdesk|cams?|category|mall|power sellers?|consent|eligible|eligibility|opt-?in tool|serving discount data)\b']
+  profiles:
+    tech:
+      label: engineer / on-call
+      voice: >-
+        Full precision: deployables, metrics with window and source, gRPC codes, source lines (repo/path:line), tool names
+        in the Checks line, PromQL-ready evidence. The escalation level on the Do line still appears (L2/L3 mostly).
+    product:
+      label: PM / product
+      voice: >-
+        Plain English, no internals in the card: say what users or sellers saw, from when to when (IST), how many offers /
+        suppliers / events were affected (a number from a tool, or "count unavailable — <where it lives>"), whether it is
+        fixed and what prevents a repeat, and which team owns the follow-up. No tool names, PromQL, gRPC codes, pod names
+        or cache tiers in the card — those go after ---DETAILS--- for the engineer reading along. Translate ids: "event
+        1020 (the Dec 6 sale)", "program BASE". Never "by design" without saying the rule in one sentence.
+    ops:
+      label: KAM / category ops / seller support / BizOps
+      voice: >-
+        Talk like the panel and #offers-ops do: opt-in, tool open / closed, leadlist (LL), OC / OCWD, min discount, WDRP /
+        price error, template, upload, consent, eligible catalogs. The first line answers the seller's or KAM's question
+        in their words; the second says what to tell the seller or do in the tool (L0/L1) BEFORE any escalation. No
+        service names, no metrics, no gRPC, no cache tiers, no Scylla / ES / Kafka, no code references in the card. An
+        escalation to @offers-oncall (L2) only when a platform fault is PROVEN by a tool result (an error line, a failing
+        count, a stuck task) — otherwise the Do line says the L0/L1 action and when to come back ("if the retry at the
+        next hour still fails, share SID + time here"). Numbers the on-call would want go after ---DETAILS---.

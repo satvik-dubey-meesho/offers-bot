@@ -134,3 +134,34 @@ constructs and tiers. This file is the translation layer. Sources: Confluence 54
   `references/mq.md` (`MQ_SUCCESS_value` by MQ_ID) for the last sale as the baseline.
 - **gRPC client onboarding for user offers API** — route to the tech owners (Vivek Sharma / Ritwik Jain): client id +
   allowlist in `app.client_auth`, host/port per env in `references/services.md`, timeouts in `references/offer-platform.md`.
+
+
+## #offers-ops vocabulary (KAMs, category ops, BizOps — read 2026-12-04 from the channel; meanings marked [inferred] come from usage, not a doc)
+
+- **OC** — order contribution: the share (%) of Meesho's orders that a set of suppliers / catalogs accounts for; "Plat OC"
+  = the whole platform's, "Ideal OC" = the OC the sale is targeting (eligible cohort), "Base Opted OC" / "Flash Opted OC"
+  = OC of suppliers who opted into the BASE / FLASH program [inferred]. Posted daily as a table ("JFM Sale optin till now
+  on current plat oc"); never derive it from service counts — quote the latest #offers-ops post with its date.
+- **OCWD / OCWTD** — opted OC *with discount* submitted (the suppliers actually gave a discount, not just opted in);
+  OCWTD / "Time Weighted" = the time-weighted variant used for the sale target [inferred]. "B+F OCWTD" = base + flash.
+- **LL / leadlist** — the list of (supplier, product) pairs eligible for a LEADLIST opt-in; lives as a lake table
+  (`scrap.<sale>_leadlist_pid_…`, `scrap.sid_calling_ll_…`, `scrap.winter_sale_supplier_leadlist`) owned by category ops /
+  analytics, uploaded to the opt-in as `eligible_product_url` / `eligible_supplier_url`. "PID LL" / "SID LL" = product-
+  level / supplier-level lists. Adding a seller = changing the list and re-uploading it (admin panel), not an engineer.
+- **Tool open / tool close / extend the tool** — the opt-in window (`opt_in_start_time` / `opt_in_end_time`) opened,
+  closed or extended from the admin panel ("Opt-in Tool opened for JFM 2027 Sale", "MISS tool has extended to 4th
+  December"). `optins_by_event` reads it; #offers-ops announces it with @channel.
+- **Calling / campaign / KAM campaign / connect ratio** — KAMs phone the leadlist sellers to get them to opt in; "attempted
+  1 OC", "32 % connect ratio", "55 % agreed" are campaign-funnel numbers, not platform numbers.
+- **Cohorts** — Power Sellers / Potential Power Sellers / Potential Churn / Churned; Mall vs marketplace; "holdout cohort"
+  (a control group reached by KAMs + agency); "Gen AI FSMS non-opted" (a cohort picked by the agency).
+- **QC / QC call / manual testing sheet** — the pre-sale check of "offer serve time & discount %" on sample catalogs,
+  done by ops with engineering before the sale starts ("2 QC calls" for Dec 6 + Winter sale).
+- **Serving discount data** — the lake table of the discounts that will be served (what the QC compares the app against);
+  shared by engineering "once the tool gets close"; `references/datastores.md` / Superset, not a service endpoint.
+- **MISS / FSMS / MBS / JFM / Winter Mela / Dec FSMS** — sale names → event ids (table above); "JFM 2027" = the
+  Jan–Feb–Mar sale whose opt-in opened 3 Dec 2026; "Winter sale / Winter Mela" = the SSCAT-restricted winter-wear sale
+  (148 sscat ids) opened 23 Nov 2026 from the admin panel.
+- **Sourcing** — getting sellers to opt in with discounts before the sale ("Jan will have less days to source").
+- **Admin panel** — the ops UI that creates events, programs, opt-ins and opens / closes tools; every change it makes is
+  posted in #event-update-channel (`event_audit`).

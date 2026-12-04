@@ -66,7 +66,15 @@ def ground_truth(a: dict, cases: dict) -> dict:
 
 async def rate_one(a: dict, gt: dict, model: str, sem) -> dict:
     from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, TextBlock
-    prompt = (f"QUESTION (as asked, {gt.get('date', '?')}):\n{a['question']}\n\n"
+    aud = a.get("audience") or gt.get("audience") or ""
+    aud_line = ""
+    if aud:
+        aud_line = (f"AUDIENCE: {aud} — rate clarity and actionability for THAT reader: a PM (product) or a KAM / category ops / "
+                    f"seller-support person (ops) must get the verdict and the next step in their own words, with the escalation "
+                    f"level on the Do line (L0 by design / L1 ops action / L2 @offers-oncall only with proof / L3 other team); "
+                    f"service names, gRPC codes, cache tiers, PromQL or tool names in THEIR card cost clarity, and an L2 escalation "
+                    f"without proof costs actionability. For tech, full precision is expected.\n\n")
+    prompt = (aud_line + f"QUESTION (as asked, {gt.get('date', '?')}):\n{a['question']}\n\n"
               f"BOT CARD:\n{a['card']}\n\nBOT DETAILS:\n{a.get('details') or '(none)'}\n\n"
               f"BOT TOOLS CALLED ({len(a.get('tools') or [])}): {', '.join(a.get('tools') or []) or 'none'}\n"
               f"BOT TIME: {a.get('elapsed_s')} s\n\n"

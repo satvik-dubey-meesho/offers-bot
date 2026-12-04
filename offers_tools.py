@@ -224,16 +224,20 @@ class DeclaredClient:
             self.headers = {}
 
     # ---- transport: plain HTTP/1.1 GET
-    async def get(self, path: str, params: dict | None = None) -> dict:
+    async def get(self, path: str, params: dict | None = None, headers: dict | None = None) -> dict:
         import aiohttp
         params = {k: v for k, v in (params or {}).items() if v not in (None, "")}
         url = f"{self.base}{path}"
         connector = aiohttp.TCPConnector(resolver=aiohttp.ThreadedResolver())   # OS resolver: honours VPN split-DNS
+        hdrs = {"Accept": "application/json", **self.headers, **(headers or {})}
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout_s), connector=connector) as s:
-            async with s.get(url, params=params, headers={"Accept": "application/json", **self.headers}) as r:
+            async with s.get(url, params=params, headers=hdrs) as r:
                 body = await r.text()
                 if r.status in (404, 500) and "not found" in body.lower():
                     return {"_note": "not found (no such row)", "url": url, "params": params or None}
+                if r.status == 401:
+                    raise RuntimeError(f"HTTP 401 {url}: the service refused the bot's client key ({self.cfg.get('headers_env') or 'no headers_env'}); "
+                                       "the tool exists but is not enabled for this bot - say so, do not retry")
                 if r.status >= 400:
                     raise RuntimeError(f"HTTP {r.status} {url}: {body[:300]}")
                 if not body.strip():
@@ -290,6 +294,16 @@ class DeclaredClient:
         query = {qname: p[pname] for qname, pname in (spec.get("query") or {}).items() if pname in p}
         return url_path, query
 
+    def _headers(self, tool: str, p: dict) -> dict:
+        """Per-call request headers from the declaration: `headers: {supplier-id: supplier_id}` (header <- param) and
+        `static_headers: {entity-type: SUPPLIER}` (fixed). Service-level headers (the client key) come from headers_env."""
+        spec = self.tools[tool]
+        out = {str(h): str(v) for h, v in (spec.get("static_headers") or {}).items()}
+        for hname, pname in (spec.get("headers") or {}).items():
+            if pname in p and p[pname] not in (None, ""):
+                out[str(hname)] = str(p[pname])
+        return out
+
     async def call(self, tool: str, **raw):
         if tool not in self.tools:
             raise KeyError(f"{self.service}: no tool {tool!r} in {ENDPOINTS_YML}")
@@ -299,7 +313,7 @@ class DeclaredClient:
         if comp:
             return await COMPOSITES[comp](self, **p)
         path, query = self._route(tool, p)
-        res = await self.get(path, query)
+        res = await self.get(path, query, self._headers(tool, p))
         post = spec.get("post")
         if post:
             res = POST_HOOKS[post](res, p)
@@ -653,15 +667,24 @@ def _sdk_server(name: str, client: DeclaredClient):
     return create_sdk_mcp_server(name=name, version="2.0.0", tools=tools)
 
 
+def gated_services(doc: dict | None = None) -> dict:
+    """{service: env var} for every declared service whose key is NOT set — declared, not enabled. main.py tells the
+    model so it says "needs <env>" instead of inventing a tool or an answer."""
+    doc = doc or load_endpoints()
+    return {name: cfg["requires_env"] for name, cfg in (doc.get("services") or {}).items()
+            if cfg.get("requires_env") and not os.environ.get(cfg["requires_env"])}
+
+
 def offers_servers() -> dict:
     """In-process MCP servers for the bot, one per service in endpoints.yml. A broken one is skipped, not fatal."""
     out = {}
     doc = load_endpoints()
+    gated = gated_services(doc)
     for name, cfg in doc["services"].items():
         if os.environ.get(cfg.get("base_url_env", ""), "x") == "":
             continue   # explicitly disabled with an empty URL
-        if cfg.get("requires_env") and not os.environ.get(cfg["requires_env"]):
-            print(f"{name} tools skipped: set {cfg['requires_env']} to enable", file=sys.stderr); continue
+        if name in gated:
+            print(f"{name} tools skipped: set {gated[name]} to enable", file=sys.stderr); continue
         try:
             out[name] = _sdk_server(name, DeclaredClient(name, doc))
         except Exception as e:
@@ -678,7 +701,10 @@ def build_fastmcp(host: str = "0.0.0.0", port: int = 8081):
         "declared in config/endpoints.yml. Times are annotated in IST. Cache timeslots differing from DB is usually "
         "sale-date remapping by design."))
     doc = load_endpoints()
+    gated = gated_services(doc)
     for name in doc["services"]:
+        if name in gated:
+            print(f"{name} tools not served on :8091: set {gated[name]} to enable", file=sys.stderr); continue
         client = DeclaredClient(name, doc)
         for tname, desc, schema in client.specs():
             def make(tname=tname, desc=desc, schema=schema, client=client):
